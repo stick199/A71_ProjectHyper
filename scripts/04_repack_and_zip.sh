@@ -13,10 +13,18 @@ case "${SUPER_SIZE_PROFILE}" in
   safe_7.5gb)
     SUPER_PARTITION_SIZE="${SUPER_SIZE_SAFE}"
     SUPER_GROUP_SIZE="${SUPER_GROUP_SAFE}"
+    PROFILE_TAG="7.5gb"
+    OVERHEAD_DIV=25
+    HEADROOM_MB=16
+    INODE_PAD=512
     ;;
   extended_10.3gb)
     SUPER_PARTITION_SIZE="${SUPER_SIZE_EXTENDED}"
     SUPER_GROUP_SIZE="${SUPER_GROUP_EXTENDED}"
+    PROFILE_TAG="10.3gb"
+    OVERHEAD_DIV=10
+    HEADROOM_MB="${EXT4_HEADROOM_MB}"
+    INODE_PAD=4096
     ;;
   *)
     echo "ERROR: Invalid SUPER_SIZE_PROFILE='${SUPER_SIZE_PROFILE}' (expected safe_7.5gb or extended_10.3gb)" >&2
@@ -63,10 +71,10 @@ repack_partition() {
     local raw_bytes headroom_bytes total_bytes blocks inode_count total_inodes e2fsck_rc
     raw_bytes="$(sudo du -sb "${src_dir}" | awk '{print $1}')"
     inode_count="$(sudo find "${src_dir}" | wc -l)"
-    total_inodes=$(( inode_count + 4096 ))
-    headroom_bytes=$((EXT4_HEADROOM_MB * 1024 * 1024))
-    # Add 10% filesystem overhead + configured headroom, aligned to 4096 bytes.
-    total_bytes=$(( raw_bytes + (raw_bytes / 10) + headroom_bytes ))
+    total_inodes=$(( inode_count + INODE_PAD ))
+    headroom_bytes=$((HEADROOM_MB * 1024 * 1024))
+    # Add profile-tuned filesystem overhead + headroom, aligned to 4096 bytes.
+    total_bytes=$(( raw_bytes + (raw_bytes / OVERHEAD_DIV) + headroom_bytes ))
     blocks=$(( (total_bytes + 4095) / 4096 ))
     total_bytes=$(( blocks * 4096 ))
 
@@ -193,7 +201,7 @@ fi
 cp -a "${REPO_ROOT}/flasher/META-INF" "${PKG_DIR}/META-INF"
 chmod 755 "${PKG_DIR}/META-INF/com/google/android/update-binary"
 
-ZIP_NAME="HyperOS3-${DEVICE_CODENAME}-${BUILD_DATE}-${FS_TYPE}.zip"
+ZIP_NAME="HyperOS3-${DEVICE_CODENAME}-${BUILD_DATE}-${FS_TYPE}-${PROFILE_TAG}.zip"
 ZIP_PATH="${OUT_DIR}/${ZIP_NAME}"
 log "Creating store-mode flashable recovery ZIP: ${ZIP_NAME}..."
 (

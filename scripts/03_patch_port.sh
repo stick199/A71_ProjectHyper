@@ -12,6 +12,23 @@ DEVICE_DIR="${REPO_ROOT}/device/a71"
 
 REMOVE_MIUI_CAMERA="${REMOVE_MIUI_CAMERA:-true}"
 SELINUX_PERMISSIVE="${SELINUX_PERMISSIVE:-true}"
+SUPER_SIZE_PROFILE="${SUPER_SIZE_PROFILE:-safe_7.5gb}"
+
+apply_debloat_file() {
+  local list_file="$1"
+  [[ -f "${list_file}" ]] || return 0
+  log "Applying $(basename "${list_file}")..."
+  while IFS= read -r raw_line || [[ -n "${raw_line}" ]]; do
+    line="${raw_line%%#*}"
+    line="$(echo "${line}" | xargs || true)"
+    [[ -z "${line}" ]] && continue
+    target="${EXTRACTED_DIR}/${line}"
+    if [[ -e "${target}" ]]; then
+      log "Removing bloat: ${line}"
+      sudo rm -rf "${target}"
+    fi
+  done < "${list_file}"
+}
 
 log() {
   echo "[03_patch_port] $*"
@@ -77,18 +94,14 @@ else
 fi
 
 # 2. Debloat unnecessary HyperOS apps/telemetry.
-if [[ -f "${DEVICE_DIR}/debloat.list" ]]; then
-  log "Applying debloat.list..."
-  while IFS= read -r raw_line || [[ -n "${raw_line}" ]]; do
-    line="${raw_line%%#*}"
-    line="$(echo "${line}" | xargs || true)"
-    [[ -z "${line}" ]] && continue
-    target="${EXTRACTED_DIR}/${line}"
-    if [[ -e "${target}" ]]; then
-      log "Removing bloat: ${line}"
-      sudo rm -rf "${target}"
-    fi
-  done < "${DEVICE_DIR}/debloat.list"
+apply_debloat_file "${DEVICE_DIR}/debloat.list"
+
+if [[ "${SUPER_SIZE_PROFILE}" == "safe_7.5gb" && -f "${DEVICE_DIR}/debloat_lite.list" ]]; then
+  log "Partition sizes before lite debloat:"
+  sudo du -sh "${EXTRACTED_DIR}/system" "${EXTRACTED_DIR}/system_ext" "${EXTRACTED_DIR}/product" || true
+  apply_debloat_file "${DEVICE_DIR}/debloat_lite.list"
+  log "Partition sizes after lite debloat:"
+  sudo du -sh "${EXTRACTED_DIR}/system" "${EXTRACTED_DIR}/system_ext" "${EXTRACTED_DIR}/product" || true
 fi
 
 if [[ "${REMOVE_MIUI_CAMERA}" == "true" ]]; then

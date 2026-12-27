@@ -1,0 +1,67 @@
+# Aggressive safe debloat profile for Galaxy A71 safe_7.5gb super limit (7,196 MiB group).
+# Applied automatically in addition to debloat.list when SUPER_SIZE_PROFILE=safe_7.5gb.
+# Keeps core HyperOS UI (MiuiHome, MiuiSystemUI, Settings, SecurityCenter, ThemeManager,
+# MiuiGallery, MiuiAod, Calculator, DeskClock, Calendar, Contacts, InCallUI, Mms,
+# FileExplorer, Weather, SoundRecorder) and Google Play (GmsCore, Phonesky, WebView, Gboard).
+
+# Heavy on-device AI models (incompatible with Snapdragon 730 NPU)
+product/ai/taiyi
+product/app/AiAsstVision
+product/priv-app/AIService
+product/priv-app/MiAICR
+
+# 3D Super Wallpapers (standard wallpapers remain in product/media/wallpaper)
+product/data-app/SuperWallpaperEarth
+product/data-app/SuperWallpaperGeometry
+product/data-app/SuperWallpaperMars
+product/data-app/SuperWallpaperMoon
+product/data-app/SuperWallpaperSaturn
+product/data-app/SuperWallpaperSnowmountain
+
+# Replaceable consumer/OEM bloat (available on Play Store if needed)
+product/data-app/MiBrowser
+product/data-app/MiuiVideoPlayer
+product/data-app/Music
+product/priv-app/Velvet
+product/app/CameraTools
+product/app/DeviceStatisticsService
+product/app/Email
+product/app/GoogleTTS
+product/app/Health
+product/app/LyraSdkApp
+product/app/MiDrive
+product/app/MiMediaEditor
+product/app/MiuiBugReport
+product/app/MiuiCit
+product/app/MiuiCompass
+product/app/MiuiContentCatcher
+product/app/MiuiFrequentPhrase
+product/app/MiuiMacro
+product/app/MiuixEditor
+product/app/Notes
+product/app/RideModeAudio
+product/app/TouchAssistant
+product/app/Updater
+product/app/talkback
+product/app/wps-lite
+product/priv-app/AndroidAutoStub
+product/priv-app/CleanMaster
+product/priv-app/EsimLPA
+product/priv-app/FamilyLinkParentalControls
+product/priv-app/HotwordEnrollmentXGoogleHEXAGON_WIDEBAND
+product/priv-app/HotwordEnrollmentYGoogleHEXAGON_WIDEBAND
+product/priv-app/LinkToWindows
+product/priv-app/MiService
+product/priv-app/MiShare
+product/priv-app/Mirror
+product/priv-app/MiuiBarrage
+product/priv-app/MiuiExtraPhoto
+product/priv-app/MiuiScanner
+
+# Non-applicable donor system_ext services (satellite, modem test, daemon, vsim)
+system_ext/app/CameraMind
+system_ext/app/MiSightService
+system_ext/app/MiuiDaemon
+system_ext/app/ModemTestBox
+system_ext/app/NtnSatApp
+system_ext/app/VsimCore
