@@ -160,8 +160,17 @@ else
 fi
 rm -rf "${TMP_HYP}"
 
+gh_api_get() {
+  local url="$1"
+  if [[ -n "${GH_TOKEN:-}" ]]; then
+    curl -fsSL -H "Authorization: Bearer ${GH_TOKEN}" -H "Accept: application/vnd.github+json" "${url}"
+  else
+    curl -fsSL -H "Accept: application/vnd.github+json" "${url}"
+  fi
+}
+
 log "Downloading latest payload-dumper-go..."
-PDG_URL="$(curl -fsSL "https://api.github.com/repos/ssut/payload-dumper-go/releases/latest" \
+PDG_URL="$(gh_api_get "https://api.github.com/repos/ssut/payload-dumper-go/releases/latest" \
   | jq -r '.assets[] | select(.name | test("linux_amd64\\.tar\\.gz$")) | .browser_download_url' \
   | head -n 1)"
 if [[ -z "${PDG_URL}" || "${PDG_URL}" == "null" ]]; then
@@ -180,7 +189,7 @@ rm -rf "${PDG_TMP}"
 
 if [[ "${NEED_MAGISKBOOT}" == "true" ]]; then
   log "Downloading magiskboot for boot.img / ramdisk / kernel patching..."
-  MAGISK_URL="$(curl -fsSL "https://api.github.com/repos/topjohnwu/Magisk/releases/latest" \
+  MAGISK_URL="$(gh_api_get "https://api.github.com/repos/topjohnwu/Magisk/releases/latest" \
     | jq -r '.assets[] | select(.name | test("Magisk-v.*\\.apk$")) | .browser_download_url' \
     | head -n 1)"
   if [[ -z "${MAGISK_URL}" || "${MAGISK_URL}" == "null" ]]; then
