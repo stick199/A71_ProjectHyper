@@ -13,6 +13,8 @@ DEVICE_DIR="${REPO_ROOT}/device/a71"
 REMOVE_MIUI_CAMERA="${REMOVE_MIUI_CAMERA:-true}"
 SELINUX_PERMISSIVE="${SELINUX_PERMISSIVE:-true}"
 SUPER_SIZE_PROFILE="${SUPER_SIZE_PROFILE:-safe_7.5gb}"
+FS_TYPE="${FS_TYPE:-${DEFAULT_FS_TYPE}}"
+CUSTOM_KERNEL_URL="${CUSTOM_KERNEL_URL:-}"
 
 apply_debloat_file() {
   local list_file="$1"
@@ -168,53 +170,156 @@ for init_dir in \
   fi
 done
 
-# 6. Build AVB-disabled vbmeta.img (flags=2 disables dm-verity + verification).
+# 6. Patch vendor fstab for EROFS mounts when FS_TYPE=erofs.
+if [[ "${FS_TYPE}" == "erofs" ]]; then
+  log "Patching unpacked vendor fstab files for EROFS logical mounts..."
+  VENDOR_EROFS_COUNT=0
+  if [[ ! -d "${EXTRACTED_DIR}/vendor/etc" ]]; then
+    echo "ERROR: ${EXTRACTED_DIR}/vendor/etc missing; cannot patch fstab for EROFS" >&2
+    exit 1
+  fi
+  for fstab_file in "${EXTRACTED_DIR}/vendor/etc"/fstab.*; do
+    [[ -f "${fstab_file}" ]] || continue
+    if grep -qE '^(system|system_ext|product)[[:space:]]' "${fstab_file}"; then
+      log "Patching ${fstab_file}..."
+      sudo python3 "${REPO_ROOT}/scripts/fstab_patcher.py" patch-erofs "${fstab_file}"
+      c="$(grep -cE '^(system|system_ext|product)[[:space:]]+[^[:space:]]+[[:space:]]+erofs[[:space:]]' "${fstab_file}" || true)"
+      VENDOR_EROFS_COUNT=$((VENDOR_EROFS_COUNT + c))
+    fi
+  done
+  if [[ "${VENDOR_EROFS_COUNT}" -eq 0 ]]; then
+    echo "ERROR: Zero erofs lines present in vendor/etc/fstab.* after patching" >&2
+    exit 1
+  fi
+  log "Vendor fstab EROFS patching complete (${VENDOR_EROFS_COUNT} erofs entries total)."
+fi
+
+# 7. Add ZRAM ZSTD init hook when bundling HyperKernel.
+if [[ -n "${CUSTOM_KERNEL_URL}" && -d "${EXTRACTED_DIR}/product/etc/init" ]]; then
+  log "Installing product/etc/init/init.hyper_zram.rc (zstd)..."
+  sudo tee "${EXTRACTED_DIR}/product/etc/init/init.hyper_zram.rc" >/dev/null <<'EOF'
+on init
+    write /sys/block/zram0/comp_algorithm zstd
+EOF
+  sudo chmod 0644 "${EXTRACTED_DIR}/product/etc/init/init.hyper_zram.rc"
+fi
+
+# 8. Build AVB-disabled vbmeta.img (flags=2 disables dm-verity + verification).
 log "Generating AVB-disabled vbmeta.img..."
 avbtool make_vbmeta_image \
   --flags 2 \
   --padding_size 4096 \
   --output "${BASE_DIR}/vbmeta.img"
 
-# 7. Optionally patch boot.img cmdline to androidboot.selinux=permissive.
-if [[ "${SELINUX_PERMISSIVE}" == "true" ]]; then
-  log "Patching boot.img cmdline for SELinux permissive mode..."
+# 9. Unified boot.img / dtbo.img patch (custom kernel, cmdline, EROFS ramdisk fstab).
+if [[ -n "${CUSTOM_KERNEL_URL}" || "${SELINUX_PERMISSIVE}" == "true" || "${FS_TYPE}" == "erofs" ]]; then
+  log "Patching boot.img (custom_kernel=$([[ -n "${CUSTOM_KERNEL_URL}" ]] && echo yes || echo no), selinux_permissive=${SELINUX_PERMISSIVE}, fs_type=${FS_TYPE})..."
   BOOT_WORK="${REPO_ROOT}/work/boot_patch"
   rm -rf "${BOOT_WORK}"
   mkdir -p "${BOOT_WORK}"
+
+  if [[ -n "${CUSTOM_KERNEL_URL}" ]]; then
+    K_DIR="${BOOT_WORK}/kernel_bundle"
+    mkdir -p "${K_DIR}"
+    log "Downloading custom kernel bundle: ${CUSTOM_KERNEL_URL}"
+    curl -fsSL -L "${CUSTOM_KERNEL_URL}" -o "${K_DIR}/bundle.tar.gz"
+    tar -xzf "${K_DIR}/bundle.tar.gz" -C "${K_DIR}"
+    for req in Image dtb dtbo.img; do
+      if [[ ! -s "${K_DIR}/${req}" ]]; then
+        echo "ERROR: Custom kernel bundle missing ${req}" >&2
+        exit 1
+      fi
+    done
+    if [[ -s "${K_DIR}/kernel.release" ]]; then
+      cp -f "${K_DIR}/kernel.release" "${REPO_ROOT}/work/meta/kernel.release"
+      log "Custom kernel release: $(cat "${K_DIR}/kernel.release")"
+    fi
+    cp -f "${K_DIR}/dtbo.img" "${BASE_DIR}/dtbo.img"
+    log "Replaced dtbo.img ($(stat -c%s "${BASE_DIR}/dtbo.img") bytes)."
+  fi
+
   cp -f "${BASE_DIR}/boot.img" "${BOOT_WORK}/boot.img"
   (
     cd "${BOOT_WORK}"
     magiskboot unpack -h boot.img
+    ls -lh
     if [[ ! -f header ]]; then
-      echo "ERROR: magiskboot did not emit header file; cannot safely patch cmdline" >&2
+      echo "ERROR: magiskboot did not emit header file; cannot safely patch boot.img" >&2
       exit 1
     fi
+
+    if [[ -n "${CUSTOM_KERNEL_URL}" ]]; then
+      log "Injecting custom Image and dtb into boot.img..."
+      cp -f "${BOOT_WORK}/kernel_bundle/Image" kernel
+      if [[ -f kernel_dtb ]]; then
+        cp -f "${BOOT_WORK}/kernel_bundle/dtb" kernel_dtb
+      elif [[ -f dtb ]]; then
+        cp -f "${BOOT_WORK}/kernel_bundle/dtb" dtb
+      else
+        echo "WARNING: boot.img did not contain kernel_dtb or dtb; placing kernel_dtb"
+        cp -f "${BOOT_WORK}/kernel_bundle/dtb" kernel_dtb
+      fi
+    fi
+
+    # Patch cmdline flags (android.is_aosp=1 for custom kernel, androidboot.selinux=permissive when requested)
+    CUSTOM_KERNEL_ENABLED="$([[ -n "${CUSTOM_KERNEL_URL}" ]] && echo true || echo false)" \
+    SELINUX_PERMISSIVE="${SELINUX_PERMISSIVE}" \
     python3 - <<'PY'
-from pathlib import Path
+import os
 import re
+from pathlib import Path
 
 header_path = Path("header")
 text = header_path.read_text(encoding="utf-8")
-if re.search(r"^cmdline=.*androidboot\.selinux=", text, flags=re.M):
-    text = re.sub(
-        r"androidboot\.selinux=\S+",
-        "androidboot.selinux=permissive",
-        text,
-    )
-elif re.search(r"^cmdline=", text, flags=re.M):
-    text = re.sub(
-        r"^(cmdline=.*)$",
-        r"\1 androidboot.selinux=permissive",
-        text,
-        count=1,
-        flags=re.M,
-    )
-else:
-    text = text.rstrip("\n") + "\ncmdline=androidboot.selinux=permissive\n"
+
+def set_cmdline_flag(hdr: str, key: str, value: str) -> str:
+    pair = f"{key}={value}"
+    pat = rf"(^cmdline=.*){re.escape(key)}=\S+"
+    if re.search(pat, hdr, flags=re.M):
+        return re.sub(rf"{re.escape(key)}=\S+", pair, hdr)
+    if re.search(r"^cmdline=", hdr, flags=re.M):
+        return re.sub(r"^(cmdline=.*)$", rf"\1 {pair}", hdr, count=1, flags=re.M)
+    return hdr.rstrip("\n") + f"\ncmdline={pair}\n"
+
+if os.environ.get("CUSTOM_KERNEL_ENABLED") == "true":
+    text = set_cmdline_flag(text, "android.is_aosp", "1")
+if os.environ.get("SELINUX_PERMISSIVE") == "true":
+    text = set_cmdline_flag(text, "androidboot.selinux", "permissive")
+
 header_path.write_bytes(text.encode("utf-8"))
+for ln in text.splitlines():
+    if ln.startswith("cmdline="):
+        print(f"Updated boot header {ln}")
 PY
+
+    if [[ "${FS_TYPE}" == "erofs" && -f ramdisk.cpio ]]; then
+      log "Scanning boot ramdisk.cpio for fstab files to patch for EROFS..."
+      magiskboot cpio ramdisk.cpio "ls" 2>/dev/null | head -n 60 || true
+      RD_EROFS_FOUND=0
+      for cand in fstab.qcom first_stage_ramdisk/fstab.qcom system/etc/fstab.qcom vendor/etc/fstab.qcom; do
+        tmp_fstab="${BOOT_WORK}/rd_$(basename "${cand}")"
+        rm -f "${tmp_fstab}"
+        if magiskboot cpio ramdisk.cpio "extract ${cand} ${tmp_fstab}" 2>/dev/null && [[ -s "${tmp_fstab}" ]]; then
+          if grep -qE '^(system|system_ext|product)[[:space:]]' "${tmp_fstab}"; then
+            log "Patching ramdisk ${cand} for EROFS..."
+            python3 "${REPO_ROOT}/scripts/fstab_patcher.py" patch-erofs "${tmp_fstab}"
+            magiskboot cpio ramdisk.cpio "add 0644 ${cand} ${tmp_fstab}"
+            RD_EROFS_FOUND=$((RD_EROFS_FOUND + 1))
+          fi
+        fi
+      done
+      log "Ramdisk EROFS fstab files patched: ${RD_EROFS_FOUND}"
+    fi
+
     magiskboot repack boot.img new_boot.img
   )
+
+  NEW_BOOT_SIZE="$(stat -c%s "${BOOT_WORK}/new_boot.img")"
+  log "Repacked boot.img size: ${NEW_BOOT_SIZE} bytes (limit: 67108864 bytes)"
+  if [[ "${NEW_BOOT_SIZE}" -gt 67108864 ]]; then
+    echo "ERROR: Repacked boot.img (${NEW_BOOT_SIZE} bytes) exceeds 64 MiB A71 boot partition limit" >&2
+    exit 1
+  fi
   mv -f "${BOOT_WORK}/new_boot.img" "${BASE_DIR}/boot.img"
   rm -rf "${BOOT_WORK}"
 fi

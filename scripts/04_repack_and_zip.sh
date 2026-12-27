@@ -8,6 +8,7 @@ export PATH="${REPO_ROOT}/tools/bin:${PATH}"
 
 FS_TYPE="${FS_TYPE:-${DEFAULT_FS_TYPE}}"
 SUPER_SIZE_PROFILE="${SUPER_SIZE_PROFILE:-safe_7.5gb}"
+CUSTOM_KERNEL_URL="${CUSTOM_KERNEL_URL:-}"
 
 case "${SUPER_SIZE_PROFILE}" in
   safe_7.5gb)
@@ -54,6 +55,7 @@ log() {
 
 repack_partition() {
   local part="$1"
+  local target_fs="$2"
   local src_dir="${EXTRACTED_DIR}/${part}"
   local fs_cfg="${META_DIR}/${part}_fs_config"
   local fc_cfg="${META_DIR}/${part}_file_contexts"
@@ -67,7 +69,7 @@ repack_partition() {
   sudo python3 "${REPO_ROOT}/scripts/fs_config_sync.py" sync \
     "${src_dir}" "${part}" "${fs_cfg}" "${fc_cfg}"
 
-  if [[ "${FS_TYPE}" == "ext4" ]]; then
+  if [[ "${target_fs}" == "ext4" ]]; then
     local raw_bytes headroom_bytes total_bytes blocks inode_count total_inodes e2fsck_rc
     raw_bytes="$(sudo du -sb "${src_dir}" | awk '{print $1}')"
     inode_count="$(sudo find "${src_dir}" | wc -l)"
@@ -111,7 +113,7 @@ repack_partition() {
       echo "ERROR: Repacked image ${out_img} size (${final_size}) is not 4096-byte aligned" >&2
       exit 1
     fi
-    log "Packed ${part}.img final size: ${final_size} bytes"
+    log "Packed ${part}.img final size: ${final_size} bytes (ext4)"
   else
     log "Building erofs image ${part}.img (lz4hc,9)..."
     sudo mkfs.erofs -zlz4hc,9 -T 1640995200 \
@@ -120,17 +122,28 @@ repack_partition() {
       --file-contexts="${fc_cfg}" \
       "${out_img}" "${src_dir}"
     sudo chown "$(id -u):$(id -g)" "${out_img}"
+    local final_size
+    final_size="$(stat -c%s "${out_img}")"
+    if (( final_size % 4096 != 0 )); then
+      echo "ERROR: Repacked EROFS image ${out_img} size (${final_size}) is not 4096-byte aligned" >&2
+      exit 1
+    fi
+    log "Packed ${part}.img final size: ${final_size} bytes (erofs)"
   fi
 
   sudo rm -rf "${src_dir}"
 }
 
 for part in system system_ext product; do
-  repack_partition "${part}"
+  repack_partition "${part}" "${FS_TYPE}"
 done
 
-# Link/copy unmodified base logical partitions for budget check and lpmake.
-ln -sf "${BASE_DIR}/vendor.img" "${REPACK_DIR}/vendor.img"
+# Repack vendor as ext4 when unpacked for EROFS fstab patching; otherwise reuse raw image.
+if [[ -d "${EXTRACTED_DIR}/vendor" ]]; then
+  repack_partition "vendor" "ext4"
+else
+  ln -sf "${BASE_DIR}/vendor.img" "${REPACK_DIR}/vendor.img"
+fi
 ln -sf "${BASE_DIR}/odm.img" "${REPACK_DIR}/odm.img"
 
 log "Validating super partition budget (${SUPER_SIZE_PROFILE})..."
@@ -182,6 +195,11 @@ done
   sha256sum super.*.gz > SHA256SUMS
 )
 
+KERNEL_RELEASE=""
+if [[ -s "${META_DIR}/kernel.release" ]]; then
+  KERNEL_RELEASE="$(cat "${META_DIR}/kernel.release")"
+fi
+
 BUILD_DATE="$(date -u +%Y%m%d)"
 cat > "${PKG_DIR}/super/super.meta" <<EOF
 EXPECTED_SUPER_BYTES=${SUPER_ACTUAL_BYTES}
@@ -191,6 +209,7 @@ SUPER_SIZE_PROFILE=${SUPER_SIZE_PROFILE}
 CHUNK_COUNT=${CHUNK_COUNT}
 FS_TYPE=${FS_TYPE}
 BUILD_DATE=${BUILD_DATE}
+KERNEL_RELEASE=${KERNEL_RELEASE}
 EOF
 
 cp -f "${BASE_DIR}/boot.img" "${PKG_DIR}/boot.img"
@@ -201,7 +220,11 @@ fi
 cp -a "${REPO_ROOT}/flasher/META-INF" "${PKG_DIR}/META-INF"
 chmod 755 "${PKG_DIR}/META-INF/com/google/android/update-binary"
 
-ZIP_NAME="HyperOS3-${DEVICE_CODENAME}-${BUILD_DATE}-${FS_TYPE}-${PROFILE_TAG}.zip"
+EDITION_SUFFIX=""
+if [[ -n "${CUSTOM_KERNEL_URL}" ]]; then
+  EDITION_SUFFIX="-liteplus"
+fi
+ZIP_NAME="HyperOS3-${DEVICE_CODENAME}-${BUILD_DATE}-${FS_TYPE}-${PROFILE_TAG}${EDITION_SUFFIX}.zip"
 ZIP_PATH="${OUT_DIR}/${ZIP_NAME}"
 log "Creating store-mode flashable recovery ZIP: ${ZIP_NAME}..."
 (
@@ -233,6 +256,9 @@ if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
     echo "- **Output ZIP**: \`${ZIP_NAME}\` ($(stat -c%s "${ZIP_PATH}") bytes)"
     echo "- **Filesystem**: \`${FS_TYPE}\`"
     echo "- **Super profile**: \`${SUPER_SIZE_PROFILE}\`"
+    if [[ -n "${KERNEL_RELEASE}" ]]; then
+      echo "- **Kernel**: \`${KERNEL_RELEASE}\`"
+    fi
     echo "- **Super chunks**: \`${CHUNK_COUNT}\` x <= ${CHUNK_SIZE_MB} MiB gzip"
     echo "- **Release parts**: $((part_idx - 1)) file(s) (max ${RELEASE_PART_SIZE} each)"
     echo ""

@@ -11,6 +11,7 @@ SCRIPTS_DIR = REPO_ROOT / "scripts"
 sys.path.insert(0, str(SCRIPTS_DIR))
 
 import fs_config_sync
+import fstab_patcher
 import prop_patcher
 import sdat2img
 import selinux_vintf_patcher
@@ -288,6 +289,46 @@ class SelinuxVintfPatcherTests(unittest.TestCase):
                 images=[("system", img1), ("vendor", img2)],
             )
             self.assertFalse(ok_headroom, report_headroom)
+
+
+class FstabPatcherTests(unittest.TestCase):
+    def test_patch_erofs_real_a71_fstab_and_idempotency(self) -> None:
+        sample = (
+            "#<src> <mnt_point> <type> <mnt_flags> <fs_mgr_flags>\n"
+            "system\t/system\text4\tro\twait,avb=vbmeta,logical,first_stage_mount,avb_keys=/avb/q-gsi.avbpubkey:/avb/r-gsi.avbpubkey:/avb/s-gsi.avbpubkey,formattable,readahead_size_kb=128\n"
+            "system\t/system\tf2fs\tro\twait,avb=vbmeta,logical,first_stage_mount,avb_keys=/avb/q-gsi.avbpubkey:/avb/r-gsi.avbpubkey:/avb/s-gsi.avbpubkey,formattable,readahead_size_kb=128\n"
+            "system_ext\t\t\t\t\t\t/system_ext\t\text4\tro,barrier=1\t\twait,logical,first_stage_mount,readahead_size_kb=128\n"
+            "product\t/product\text4\tro\twait,logical,first_stage_mount,readahead_size_kb=128\n"
+            "vendor\t/vendor\text4\tro\twait,logical,first_stage_mount,readahead_size_kb=128\n"
+            "odm\t/odm\text4\tro\twait,logical,first_stage_mount,readahead_size_kb=128\n"
+            "/dev/block/platform/soc/1d84000.ufshc/by-name/metadata\t/metadata\text4\tnoatime,nosuid,nodev,noauto_da_alloc,discard,journal_checksum,data=ordered,errors=panic,sync\twait,first_stage_mount,formattable,check\n"
+            "/dev/block/bootdevice/by-name/userdata\t/data\tf2fs\tnoatime,nosuid,nodev\tlatemount,wait,check\n"
+            "/dev/block/zram0\tnone\tswap\tdefaults\tzramsize=2147483648,max_comp_streams=8\n"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            fstab = Path(tmp) / "fstab.qcom"
+            fstab.write_bytes(sample.encode("utf-8"))
+
+            added = fstab_patcher.patch_erofs_fstab(fstab, ["system", "system_ext", "product"])
+            self.assertEqual(added, 3)
+
+            lines = fstab.read_text(encoding="utf-8").splitlines()
+            erofs_lines = [ln.split() for ln in lines if ln.strip() and not ln.startswith("#") and ln.split()[2] == "erofs"]
+            self.assertEqual([c[0] for c in erofs_lines], ["system", "system_ext", "product"])
+            # barrier=1 must be stripped from system_ext erofs line while keeping ro
+            sys_ext_erofs = erofs_lines[1]
+            self.assertEqual(sys_ext_erofs[3], "ro")
+            self.assertNotIn("barrier", sys_ext_erofs[3])
+            # Each erofs line appears strictly before its ext4 counterpart
+            for part in ("system", "system_ext", "product"):
+                i_erofs = next(i for i, ln in enumerate(lines) if ln.split() and ln.split()[0] == part and ln.split()[2] == "erofs")
+                i_ext4 = next(i for i, ln in enumerate(lines) if ln.split() and ln.split()[0] == part and ln.split()[2] == "ext4")
+                self.assertLess(i_erofs, i_ext4)
+            # vendor and odm remain ext4-only
+            self.assertFalse(any(c[0] in ("vendor", "odm") for c in erofs_lines))
+            # Second pass is idempotent
+            added_again = fstab_patcher.patch_erofs_fstab(fstab, ["system", "system_ext", "product"])
+            self.assertEqual(added_again, 0)
 
 
 class RepoSanityTests(unittest.TestCase):

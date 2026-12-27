@@ -11,6 +11,11 @@ on:
         description: "Direct download URL for Xiaomi Snapdragon HyperOS 3 (Android 16) Recovery (.zip) or Fastboot (.tgz) ROM"
         required: true
         type: string
+      custom_kernel_url:
+        description: "Optional URL to HyperKernel boot-bundle.tar.gz (Image, dtb, dtbo.img, kernel.release)"
+        required: false
+        type: string
+        default: ""
       fs_type:
         description: "Repacked partition filesystem (ext4 recommended for A71 4.14 kernel)"
         required: true
@@ -59,6 +64,7 @@ jobs:
     env:
       BASE_ROM_URL: ${{ inputs.base_rom_url }}
       DONOR_ROM_URL: ${{ inputs.donor_rom_url }}
+      CUSTOM_KERNEL_URL: ${{ inputs.custom_kernel_url }}
       FS_TYPE: ${{ inputs.fs_type }}
       SUPER_SIZE_PROFILE: ${{ inputs.super_size_profile }}
       SELINUX_PERMISSIVE: ${{ inputs.selinux_permissive }}

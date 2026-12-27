@@ -111,26 +111,54 @@ for part in ${DONOR_PARTITIONS}; do
   fi
 done
 
-# Base vendor/odm stay unmodified; only de-sparse and log fstab diagnostics.
+FS_TYPE="${FS_TYPE:-${DEFAULT_FS_TYPE}}"
+
+# Base odm stays unmodified; vendor is unpacked only when FS_TYPE=erofs so fstab can be patched.
 for bpart in ${BASE_LOGICAL_PARTITIONS}; do
   bimg="${BASE_DIR}/${bpart}.img"
   if [[ -f "${bimg}" ]]; then
     desparse_if_needed "${bimg}"
     bfstype="$(detect_fs "${bimg}")"
-    log "Base ${bpart}.img kept raw (fs=${bfstype}, size=$(stat -c%s "${bimg}") bytes)"
+    if [[ "${bpart}" == "vendor" && "${FS_TYPE}" == "erofs" ]]; then
+      dest="${EXTRACTED_DIR}/vendor"
+      fs_cfg="${META_DIR}/vendor_fs_config"
+      fc_cfg="${META_DIR}/vendor_file_contexts"
+      log "Unpacking base vendor (detected: ${bfstype}) for EROFS fstab patching -> ${dest}"
+      sudo rm -rf "${dest}"
+      mkdir -p "${dest}"
+      if [[ "${bfstype}" != "ext4" ]]; then
+        echo "ERROR: Expected base vendor.img to be ext4 for patching, got '${bfstype}'" >&2
+        exit 1
+      fi
+      MOUNT_TMP="$(mktemp -d)"
+      sudo mount -o loop,ro "${bimg}" "${MOUNT_TMP}"
+      sudo cp -a "${MOUNT_TMP}/." "${dest}/"
+      sudo umount "${MOUNT_TMP}"
+      rmdir "${MOUNT_TMP}"
+      MOUNT_TMP=""
+      sudo python3 "${REPO_ROOT}/scripts/fs_config_sync.py" snapshot \
+        "${dest}" "vendor" "${fs_cfg}" "${fc_cfg}"
+    else
+      log "Base ${bpart}.img kept raw (fs=${bfstype}, size=$(stat -c%s "${bimg}") bytes)"
+    fi
   fi
 done
 
-VENDOR_IMG="${BASE_DIR}/vendor.img"
-if [[ -f "${VENDOR_IMG}" && "$(detect_fs "${VENDOR_IMG}")" == "ext4" ]]; then
-  MOUNT_TMP="$(mktemp -d)"
-  if sudo mount -o loop,ro "${VENDOR_IMG}" "${MOUNT_TMP}" 2>/dev/null; then
-    log "Inspecting base vendor fstab entries:"
-    grep -hE '^\S+\s+/(system|system_ext|product|vendor|odm|mi_ext)\b' "${MOUNT_TMP}"/etc/fstab.* 2>/dev/null || true
-    sudo umount "${MOUNT_TMP}"
+if [[ -d "${EXTRACTED_DIR}/vendor/etc" ]]; then
+  log "Inspecting unpacked base vendor fstab entries:"
+  grep -hE '^\S+\s+/(system|system_ext|product|vendor|odm|mi_ext)\b' "${EXTRACTED_DIR}/vendor/etc"/fstab.* 2>/dev/null || true
+else
+  VENDOR_IMG="${BASE_DIR}/vendor.img"
+  if [[ -f "${VENDOR_IMG}" && "$(detect_fs "${VENDOR_IMG}")" == "ext4" ]]; then
+    MOUNT_TMP="$(mktemp -d)"
+    if sudo mount -o loop,ro "${VENDOR_IMG}" "${MOUNT_TMP}" 2>/dev/null; then
+      log "Inspecting base vendor fstab entries:"
+      grep -hE '^\S+\s+/(system|system_ext|product|vendor|odm|mi_ext)\b' "${MOUNT_TMP}"/etc/fstab.* 2>/dev/null || true
+      sudo umount "${MOUNT_TMP}"
+    fi
+    rmdir "${MOUNT_TMP}" 2>/dev/null || true
+    MOUNT_TMP=""
   fi
-  rmdir "${MOUNT_TMP}" 2>/dev/null || true
-  MOUNT_TMP=""
 fi
 
 df -h /

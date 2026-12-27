@@ -8,6 +8,12 @@ TOOLS_LIB64="${REPO_ROOT}/tools/lib64"
 mkdir -p "${TOOLS_BIN}" "${TOOLS_LIBEXEC}" "${TOOLS_LIB64}" "${REPO_ROOT}/work" "${REPO_ROOT}/out"
 
 SELINUX_PERMISSIVE="${SELINUX_PERMISSIVE:-false}"
+CUSTOM_KERNEL_URL="${CUSTOM_KERNEL_URL:-}"
+FS_TYPE="${FS_TYPE:-ext4}"
+NEED_MAGISKBOOT="false"
+if [[ "${SELINUX_PERMISSIVE}" == "true" || -n "${CUSTOM_KERNEL_URL}" || "${FS_TYPE}" == "erofs" ]]; then
+  NEED_MAGISKBOOT="true"
+fi
 
 log() {
   echo "[00_setup_env] $*"
@@ -172,8 +178,8 @@ cp -f "${PDG_BIN}" "${TOOLS_BIN}/payload-dumper-go"
 chmod +x "${TOOLS_BIN}/payload-dumper-go"
 rm -rf "${PDG_TMP}"
 
-if [[ "${SELINUX_PERMISSIVE}" == "true" ]]; then
-  log "Downloading magiskboot for SELinux permissive boot.img patch..."
+if [[ "${NEED_MAGISKBOOT}" == "true" ]]; then
+  log "Downloading magiskboot for boot.img / ramdisk / kernel patching..."
   MAGISK_URL="$(curl -fsSL "https://api.github.com/repos/topjohnwu/Magisk/releases/latest" \
     | jq -r '.assets[] | select(.name | test("Magisk-v.*\\.apk$")) | .browser_download_url' \
     | head -n 1)"
@@ -212,7 +218,7 @@ smoke_check_pattern() {
 
 log "Verifying required binaries and running smoke tests..."
 REQUIRED_TOOLS=(lpmake lpunpack e2fsdroid mke2fs avbtool payload-dumper-go)
-if [[ "${SELINUX_PERMISSIVE}" == "true" ]]; then
+if [[ "${NEED_MAGISKBOOT}" == "true" ]]; then
   REQUIRED_TOOLS+=(magiskboot)
 fi
 for tool in "${REQUIRED_TOOLS[@]}"; do
@@ -236,7 +242,7 @@ smoke_check_pattern "avbtool" "usage|make_vbmeta_image" "${TOOLS_BIN}/avbtool" -
 smoke_check_pattern "payload-dumper-go" "usage|partitions" "${TOOLS_BIN}/payload-dumper-go" -h
 smoke_check_pattern "fsck.erofs" "usage|extract" fsck.erofs --help
 smoke_check_pattern "mkfs.erofs" "usage|mkfs\.erofs" mkfs.erofs --help
-if [[ "${SELINUX_PERMISSIVE}" == "true" ]]; then
+if [[ "${NEED_MAGISKBOOT}" == "true" ]]; then
   smoke_check_pattern "magiskboot" "usage|unpack|magiskboot" "${TOOLS_BIN}/magiskboot"
 fi
 
@@ -272,6 +278,34 @@ run_ext4_smoke() {
 
 run_ext4_smoke "test" "/test"
 run_ext4_smoke "system" "/"
+
+run_erofs_smoke() {
+  local part_name="$1"
+  local mount_point="$2"
+  local s_fs="${SMOKE_DIR}/${part_name}_erofs_fs_config"
+  local s_fc="${SMOKE_DIR}/${part_name}_erofs_file_contexts"
+  local s_img="${SMOKE_DIR}/${part_name}_erofs.img"
+  local s_out="${SMOKE_DIR}/${part_name}_erofs_extract"
+
+  python3 "${REPO_ROOT}/scripts/fs_config_sync.py" snapshot "${SMOKE_DIR}/src" "${part_name}" "${s_fs}" "${s_fc}"
+  sudo mkfs.erofs -zlz4hc,9 -T 1640995200 \
+    --mount-point="${mount_point}" \
+    --fs-config-file="${s_fs}" \
+    --file-contexts="${s_fc}" \
+    "${s_img}" "${SMOKE_DIR}/src"
+  sudo chown "$(id -u):$(id -g)" "${s_img}"
+  mkdir -p "${s_out}"
+  fsck.erofs --extract="${s_out}" --overwrite "${s_img}"
+  test -f "${s_out}/etc/test.prop"
+  log "Smoke test OK: erofs repack+extract (${part_name}, mount=${mount_point})"
+}
+
+if [[ "${FS_TYPE}" == "erofs" ]]; then
+  log "Running end-to-end EROFS repack+extract smoke tests (-a /test and -a /)..."
+  run_erofs_smoke "test" "/test"
+  run_erofs_smoke "system" "/"
+fi
+
 rm -rf "${SMOKE_DIR}"
 
 if [[ -n "${GITHUB_PATH:-}" ]]; then
