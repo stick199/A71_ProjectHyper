@@ -24,13 +24,13 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/stick199/A71_ProjectHyper/releases/tag/a71-hyperos3-garnet-ext4"><b>&#x2B07;&#xFE0F; Download Latest Release</b></a>
+  <a href="https://github.com/stick199/A71_ProjectHyper/releases/tag/a71-hyperos3-garnet-ext4-7.5gb"><b>&#x2B07;&#xFE0F; Download Lite (7.5 GB Safe Super)</b></a>
+  &#x2022;
+  <a href="https://github.com/stick199/A71_ProjectHyper/releases/tag/a71-hyperos3-garnet-ext4"><b>Download Standard (10.3 GB)</b></a>
   &#x2022;
   <a href="#-installation-guide"><b>Installation</b></a>
   &#x2022;
   <a href="#-status--known-caveats"><b>Status &amp; Caveats</b></a>
-  &#x2022;
-  <a href="#-build-your-own"><b>Build Your Own</b></a>
   &#x2022;
   <a href="#-turkce"><b>Türkçe Rehber</b></a>
 </p>
@@ -51,27 +51,29 @@
 
 ---
 
-## &#x1F4E6; Latest Build &amp; Partition Layout
+## &#x1F4E6; Available Releases &amp; Partition Layout
 
-| Field | Value |
-| --- | --- |
-| **Release** | [`a71-hyperos3-garnet-ext4`](https://github.com/stick199/A71_ProjectHyper/releases/tag/a71-hyperos3-garnet-ext4) |
-| **Device** | Samsung Galaxy A71 4G (`SM-A715F` / `a71` / `sm7150`) |
-| **Base ROM** | LineageOS 23.2 (`lineage-23.2-20261223-nightly-a71-signed.zip`) |
-| **Donor ROM** | Xiaomi.eu HyperOS 3.0 `GARNET` (`OS3.0.307.0.WNRCNXM`, Android 16) |
-| **Filesystem** | `ext4` (4096-byte aligned, kernel 4.14 safe) |
-| **Super Profile** | `extended_10.3gb` (`10,385,096,704` bytes / `9904 MiB`) |
-| **Output Size** | `4,656,665,569` bytes (~4.34 GiB, split into 3 GitHub Release parts) |
+Two editions are provided so every `SM-A715F` `super` partition layout is covered:
 
-| Logical Partition | Source | Size |
-| --- | --- | ---: |
-| `system` | HyperOS 3.0 `GARNET` | `1,505.59 MiB` |
-| `system_ext` | HyperOS 3.0 `GARNET` | `1,463.08 MiB` |
-| `product` *(+ `mi_ext`)* | HyperOS 3.0 `GARNET` | `5,184.76 MiB` |
-| `vendor` | LineageOS 23.2 (`a71`) | `670.74 MiB` |
-| `odm` | LineageOS 23.2 (`a71`) | `1.62 MiB` |
-| **Total Used** | | **`8,825.79 MiB`** |
-| **Free Headroom** | *(limit: `9,900.00 MiB`)* | **`1,074.21 MiB`** |
+| Edition | Super Profile | Used / Limit | Download Size | Parts | Link |
+| --- | --- | ---: | ---: | :---: | --- |
+| **Lite** *(Recommended)* | `safe_7.5gb` | `5,627.16 / 7,196.00 MiB` | `~2.86 GiB` | `2` | [**`a71-hyperos3-garnet-ext4-7.5gb`**](https://github.com/stick199/A71_ProjectHyper/releases/tag/a71-hyperos3-garnet-ext4-7.5gb) |
+| **Standard** *(Full)* | `extended_10.3gb` | `8,825.79 / 9,900.00 MiB` | `~4.34 GiB` | `3` | [**`a71-hyperos3-garnet-ext4`**](https://github.com/stick199/A71_ProjectHyper/releases/tag/a71-hyperos3-garnet-ext4) |
+
+- **Base ROM**: LineageOS 23.2 (`lineage-23.2-20261223-nightly-a71-signed.zip` — `boot`, `dtbo`, `vendor`, `odm`)
+- **Donor ROM**: Xiaomi.eu HyperOS 3.0 `GARNET` (`OS3.0.307.0.WNRCNXM`, Android 16)
+- **Filesystem**: `ext4` (4096-byte aligned, kernel 4.14 safe)
+- **Lite edition** removes incompatible on-device AI models (`taiyi`, `MiAICR`, `AIService`), 3D Super Wallpapers, and replaceable consumer bloat while keeping core HyperOS UI and **Google Play** (`GmsCore`, `Phonesky`, `WebView`, `Gboard`) intact.
+
+| Logical Partition | Source | Lite (`7.5 GB`) | Standard (`10.3 GB`) |
+| --- | --- | ---: | ---: |
+| `system` | HyperOS 3.0 `GARNET` | `1,317.48 MiB` | `1,505.59 MiB` |
+| `system_ext` | HyperOS 3.0 `GARNET` | `1,269.73 MiB` | `1,463.08 MiB` |
+| `product` *(+ `mi_ext`)* | HyperOS 3.0 `GARNET` | `2,367.59 MiB` | `5,184.76 MiB` |
+| `vendor` | LineageOS 23.2 (`a71`) | `670.74 MiB` | `670.74 MiB` |
+| `odm` | LineageOS 23.2 (`a71`) | `1.62 MiB` | `1.62 MiB` |
+| **Total Used** | | **`5,627.16 MiB`** | **`8,825.79 MiB`** |
+| **Free Headroom** | | **`1,568.84 MiB`** | **`1,074.21 MiB`** |
 
 ---
 
@@ -89,7 +91,7 @@
 | Camera | 📷 **Use GCam** | Donor `MiuiCamera` removed; install a Snapdragon 730 GCam port |
 | Optical Fingerprint (FOD) | ⚠️ **Disabled** | `ro.hardware.fp.fod=false` (Samsung optical HAL mismatch) |
 | VoLTE / IMS | ⚠️ **Expected Caveat** | Closed-source Samsung IMS stack typically does not work cross-brand |
-| Physical `super` Size | ⚠️ **10.3 GB Profile** | Devices with a 7.55 GB PIT layout are safely rejected by the installer |
+| Physical `super` Size | ✅ **Both Covered** | Use **Lite (`safe_7.5gb`)** on 7.55 GB PIT layouts, or **Standard (`10.3gb`)** if supported |
 
 ---
 
@@ -102,34 +104,31 @@
 - **TWRP** or **OrangeFox Recovery**
 
 ### 2. Download All Release Parts
-Download all **4 files** from the [**Latest Release**](https://github.com/stick199/A71_ProjectHyper/releases/tag/a71-hyperos3-garnet-ext4) into the same folder:
-- `HyperOS3-a71-20261227-ext4.zip.001`
-- `HyperOS3-a71-20261227-ext4.zip.002`
-- `HyperOS3-a71-20261227-ext4.zip.003`
-- `SHA256SUMS.txt`
+Download every file from your chosen release into the same folder:
+- **Lite (7.5 GB Safe Super — recommended):** [`.001`, `.002` + `SHA256SUMS.txt`](https://github.com/stick199/A71_ProjectHyper/releases/tag/a71-hyperos3-garnet-ext4-7.5gb)
+- **Standard (10.3 GB Full):** [`.001`, `.002`, `.003` + `SHA256SUMS.txt`](https://github.com/stick199/A71_ProjectHyper/releases/tag/a71-hyperos3-garnet-ext4)
 
 *(GitHub Releases caps single assets at 2 GiB, so the flashable archive is split cleanly.)*
 
 ### 3. Reassemble &amp; Verify Checksum
 
-**Windows (CMD):**
+**Windows (CMD) — Lite (7.5 GB):**
+```cmd
+copy /b HyperOS3-a71-20261227-ext4-7.5gb.zip.001+HyperOS3-a71-20261227-ext4-7.5gb.zip.002 HyperOS3-a71-20261227-ext4-7.5gb.zip
+certutil -hashfile HyperOS3-a71-20261227-ext4-7.5gb.zip SHA256
+```
+
+**Windows (CMD) — Standard (10.3 GB):**
 ```cmd
 copy /b HyperOS3-a71-20261227-ext4.zip.001+HyperOS3-a71-20261227-ext4.zip.002+HyperOS3-a71-20261227-ext4.zip.003 HyperOS3-a71-20261227-ext4.zip
 certutil -hashfile HyperOS3-a71-20261227-ext4.zip SHA256
 ```
 
-**Windows (PowerShell):**
-```powershell
-$out = [IO.File]::Create("$PWD\HyperOS3-a71-20261227-ext4.zip")
-Get-ChildItem "HyperOS3-a71-20261227-ext4.zip.00*" | Sort-Object Name | ForEach-Object {
-    $fs = [IO.File]::OpenRead($_.FullName); $fs.CopyTo($out); $fs.Dispose()
-}
-$out.Dispose()
-Get-FileHash HyperOS3-a71-20261227-ext4.zip -Algorithm SHA256
-```
-
 **Linux / macOS:**
 ```bash
+# Lite (7.5 GB)
+cat HyperOS3-a71-20261227-ext4-7.5gb.zip.* > HyperOS3-a71-20261227-ext4-7.5gb.zip
+# Standard (10.3 GB)
 cat HyperOS3-a71-20261227-ext4.zip.* > HyperOS3-a71-20261227-ext4.zip
 sha256sum -c SHA256SUMS.txt
 ```
@@ -189,11 +188,16 @@ flowchart LR
 - **TWRP** veya **OrangeFox Recovery**
 
 ### İndirme ve Birleştirme
-1. [Releases sayfasından](https://github.com/stick199/A71_ProjectHyper/releases/tag/a71-hyperos3-garnet-ext4) 4 dosyanın tamamını aynı klasöre indirin (`.001`, `.002`, `.003`, `SHA256SUMS.txt`).
+1. Sürümünüzü seçip aynı klasöre tüm parçaları ve `SHA256SUMS.txt` dosyasını indirin:
+   - **Lite (7.5 GB Güvenli Super — önerilen):** [`.001`, `.002` + `SHA256SUMS.txt`](https://github.com/stick199/A71_ProjectHyper/releases/tag/a71-hyperos3-garnet-ext4-7.5gb)
+   - **Standard (10.3 GB Tam):** [`.001`, `.002`, `.003` + `SHA256SUMS.txt`](https://github.com/stick199/A71_ProjectHyper/releases/tag/a71-hyperos3-garnet-ext4)
 2. **Windows CMD**'de tek `.zip` haline getirin:
    ```cmd
+   REM Lite (7.5 GB)
+   copy /b HyperOS3-a71-20261227-ext4-7.5gb.zip.001+HyperOS3-a71-20261227-ext4-7.5gb.zip.002 HyperOS3-a71-20261227-ext4-7.5gb.zip
+
+   REM Standard (10.3 GB)
    copy /b HyperOS3-a71-20261227-ext4.zip.001+HyperOS3-a71-20261227-ext4.zip.002+HyperOS3-a71-20261227-ext4.zip.003 HyperOS3-a71-20261227-ext4.zip
-   certutil -hashfile HyperOS3-a71-20261227-ext4.zip SHA256
    ```
 3. **TWRP / OrangeFox** ile oluşan `.zip` dosyasını flaşlayın. Installer cihazı, `/dev/block/by-name/super` boyutunu ve tüm chunk SHA-256 özetlerini yazmadan önce kontrol eder.
 4. **İlk kurulumda reboot etmeden önce**: `Wipe → Format Data` (`yes`) yapın.
@@ -202,7 +206,7 @@ flowchart LR
 - İlk açılışta takılırsa `adb logcat` (ADB ve `selinux=permissive` açık derlendi) veya TWRP içinden `/sys/fs/pstore/` günlüklerini alıp **Issues** bölümünde paylaşın.
 - `MiuiCamera` uyumsuz olduğu için çıkarıldı; Snapdragon 730 uyumlu bir **GCam** portu kurabilirsiniz.
 - Çapraz-marka portlarda **VoLTE/IMS** ve **ekran içi optik parmak izi (FOD)** genelde çalışmaz (`ro.hardware.fp.fod=false`).
-- Cihazınızın fiziksel `super` bölümü 7.55 GB ise installer veriye dokunmadan boyutu reddeder; bu durumda `safe_7.5gb` profili için `device/a71/debloat.list` genişletilmelidir.
+- Cihazınızın fiziksel `super` bölümü 7.55 GB ise **Lite (`safe_7.5gb`)** sürümünü kullanın; **Standard (`10.3gb`)** kurulumda boyutu reddedip verilerinize dokunmadan durur.
 
 </details>
 
