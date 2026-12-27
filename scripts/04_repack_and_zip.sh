@@ -116,7 +116,7 @@ repack_partition() {
     log "Packed ${part}.img final size: ${final_size} bytes (ext4)"
   else
     log "Building erofs image ${part}.img (lz4hc,9)..."
-    sudo mkfs.erofs -zlz4hc,9 -T 1640995200 \
+    sudo "${REPO_ROOT}/tools/bin/mkfs.erofs" -zlz4hc,9 -T 1640995200 \
       --mount-point="${mount_point}" \
       --fs-config-file="${fs_cfg}" \
       --file-contexts="${fc_cfg}" \

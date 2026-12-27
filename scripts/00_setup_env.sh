@@ -78,7 +78,7 @@ if [[ -n "${LPDUMPS_TOOL}" ]]; then
 fi
 rm -rf "${TMP_PART}"
 
-log "Downloading e2fsdroid, mke2fs + lib64 from toraidl/HyperOS-Port-Python..."
+log "Downloading e2fsdroid, mke2fs, mkfs.erofs + lib64 from toraidl/HyperOS-Port-Python..."
 TMP_HYP="${REPO_ROOT}/work/hyp_tools"
 rm -rf "${TMP_HYP}"
 git clone --depth=1 --filter=blob:none --sparse https://github.com/toraidl/HyperOS-Port-Python.git "${TMP_HYP}"
@@ -88,6 +88,7 @@ git clone --depth=1 --filter=blob:none --sparse https://github.com/toraidl/Hyper
 )
 E2FS_SRC="${TMP_HYP}/bin/linux/x86_64/e2fsdroid"
 MKE2FS_SRC="${TMP_HYP}/bin/linux/x86_64/mke2fs"
+MKFS_EROFS_SRC="${TMP_HYP}/bin/linux/x86_64/mkfs.erofs"
 LIB64_SRC="${TMP_HYP}/bin/linux/x86_64/lib64"
 if [[ ! -f "${E2FS_SRC}" ]]; then
   echo "ERROR: e2fsdroid not found in toraidl/HyperOS-Port-Python" >&2
@@ -158,6 +159,20 @@ else
   echo "ERROR: Neither AOSP nor system mke2fs found" >&2
   exit 1
 fi
+if [[ -f "${MKFS_EROFS_SRC}" ]]; then
+  cp -f "${MKFS_EROFS_SRC}" "${TOOLS_LIBEXEC}/mkfs.erofs"
+  chmod +x "${TOOLS_LIBEXEC}/mkfs.erofs"
+  cat > "${TOOLS_BIN}/mkfs.erofs" <<'EOF'
+#!/usr/bin/env bash
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+export LD_LIBRARY_PATH="${SCRIPT_DIR}/../libexec/lib64:${SCRIPT_DIR}/../lib64:${LD_LIBRARY_PATH:-}"
+exec "${SCRIPT_DIR}/../libexec/mkfs.erofs" "$@"
+EOF
+  chmod +x "${TOOLS_BIN}/mkfs.erofs"
+else
+  echo "ERROR: Android mkfs.erofs not found in toraidl/HyperOS-Port-Python" >&2
+  exit 1
+fi
 rm -rf "${TMP_HYP}"
 
 gh_api_get() {
@@ -226,7 +241,7 @@ smoke_check_pattern() {
 }
 
 log "Verifying required binaries and running smoke tests..."
-REQUIRED_TOOLS=(lpmake lpunpack e2fsdroid mke2fs avbtool payload-dumper-go)
+REQUIRED_TOOLS=(lpmake lpunpack e2fsdroid mke2fs mkfs.erofs avbtool payload-dumper-go)
 if [[ "${NEED_MAGISKBOOT}" == "true" ]]; then
   REQUIRED_TOOLS+=(magiskboot)
 fi
@@ -236,7 +251,7 @@ for tool in "${REQUIRED_TOOLS[@]}"; do
     exit 1
   fi
 done
-for sys_tool in simg2img brotli fsck.erofs mkfs.erofs aria2c python3 unzip zip e2fsck zstd; do
+for sys_tool in simg2img brotli fsck.erofs aria2c python3 unzip zip e2fsck zstd; do
   if ! command -v "${sys_tool}" >/dev/null 2>&1; then
     echo "ERROR: Required system command not found: ${sys_tool}" >&2
     exit 1
@@ -250,7 +265,7 @@ smoke_check_pattern "mke2fs" "usage|mke2fs" "${TOOLS_BIN}/mke2fs" -V
 smoke_check_pattern "avbtool" "usage|make_vbmeta_image" "${TOOLS_BIN}/avbtool" --help
 smoke_check_pattern "payload-dumper-go" "usage|partitions" "${TOOLS_BIN}/payload-dumper-go" -h
 smoke_check_pattern "fsck.erofs" "usage|extract" fsck.erofs --help
-smoke_check_pattern "mkfs.erofs" "usage|mkfs\.erofs" mkfs.erofs --help
+smoke_check_pattern "mkfs.erofs" "usage|mkfs\.erofs" "${TOOLS_BIN}/mkfs.erofs" --help
 if [[ "${NEED_MAGISKBOOT}" == "true" ]]; then
   smoke_check_pattern "magiskboot" "usage|unpack|magiskboot" "${TOOLS_BIN}/magiskboot"
 fi
@@ -297,7 +312,7 @@ run_erofs_smoke() {
   local s_out="${SMOKE_DIR}/${part_name}_erofs_extract"
 
   python3 "${REPO_ROOT}/scripts/fs_config_sync.py" snapshot "${SMOKE_DIR}/src" "${part_name}" "${s_fs}" "${s_fc}"
-  sudo mkfs.erofs -zlz4hc,9 -T 1640995200 \
+  sudo "${TOOLS_BIN}/mkfs.erofs" -zlz4hc,9 -T 1640995200 \
     --mount-point="${mount_point}" \
     --fs-config-file="${s_fs}" \
     --file-contexts="${s_fc}" \
