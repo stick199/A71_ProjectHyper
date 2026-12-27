@@ -1,0 +1,24 @@
+# Regex patterns for donor-only conflicting SELinux CIL/context lines
+# that reference Xiaomi-only hardware HALs missing on Samsung a71 vendor.
+# Blank lines and lines starting with # are ignored.
+
+vendor\.xiaomi\.hardware\.
+vendor\.xiaomi\.sensor\.
+vendor\.qti\.hardware\.iop
+hal_xiaomi_
+hal_mi_
+mi_ext_file
+xiaomi_sensor
+mi_thermald
+miface_service
+cit_service
+mtdservice
+tidaservice
+mlipay_service
+vsimservice
+soterservice
+ifaa_service
+fido_service
+touchfeature_service
+misight_service
+mqsasd

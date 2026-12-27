@@ -1,0 +1,50 @@
+# Relative paths under work/extracted/product or work/extracted/system/system
+# Prefix with product/ or system/system/ — missing entries are skipped safely.
+
+# Telemetry, analytics, and ad services
+system/system/app/AnalyticsCore
+system/system/app/MSA
+system/system/app/MSA-Global
+system/system/app/MiuiDaemon
+system/system/app/SystemDaemon
+system/system/app/BugReport
+system/system/app/HybridAccessory
+system/system/app/HybridPlatform
+system/system/app/SogouInput
+system/system/priv-app/MiuiAnalytics
+product/app/AnalyticsCore
+product/app/MSA
+product/app/MSA-Global
+product/app/MiuiDaemon
+product/app/BugReport
+product/app/HybridAccessory
+product/app/HybridPlatform
+product/app/CatchLog
+product/priv-app/MiGameCenterSDKService
+
+# Optional Xiaomi consumer apps (comment out any you want to keep)
+product/app/MiBrowser
+product/app/MiBrowserGlobal
+product/app/MiVideo
+product/app/MiVideoGlobal
+product/app/MiMusic
+product/app/MiMusicGlobal
+product/app/GameCenter
+product/app/GameCenterGlobal
+product/app/MIUIMusic
+product/app/MIUIMusicGlobal
+product/app/MIUIVideo
+product/app/MIUIVideoGlobal
+product/app/MIUIBrowserGlobal
+product/app/MIUIGameCenter
+product/app/MIUIGameCenterGlobal
+product/app/MiPay
+product/app/MIUIPay
+product/app/SmartHome
+product/app/MiuiSuperMarket
+product/app/Market
+product/app/VoiceAssist
+product/app/VoiceAssistAndroidT
+product/app/AIAsstVision
+# product/app/Joyose
+# system/system/app/Joyose

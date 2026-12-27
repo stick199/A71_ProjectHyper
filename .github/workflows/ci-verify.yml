@@ -1,0 +1,43 @@
+name: Verify Porting Scripts
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Check shell script syntax
+        run: |
+          for f in scripts/*.sh flasher/META-INF/com/google/android/update-binary; do
+            echo "Checking $f"
+            bash -n "$f"
+          done
+          sh -n flasher/META-INF/com/google/android/update-binary
+
+      - name: Verify Unix LF line endings
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import sys
+
+          exts = {".sh", ".conf", ".yml", ".yaml", ".prop", ".list", ".py"}
+          bad = []
+          for p in Path(".").rglob("*"):
+              if ".git" in p.parts or not p.is_file():
+                  continue
+              if p.suffix in exts or p.name in ("update-binary", "updater-script"):
+                  if b"\r\n" in p.read_bytes():
+                      bad.append(str(p))
+          if bad:
+              print("CRLF detected in:", "\n".join(bad), file=sys.stderr)
+              sys.exit(1)
+          print("All checked files use LF line endings.")
+          PY
+
+      - name: Run Python helper unit tests
+        run: python3 -m unittest discover -s tests -v

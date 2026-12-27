@@ -1,0 +1,129 @@
+name: Port HyperOS 3 for Galaxy A71
+
+on:
+  workflow_dispatch:
+    inputs:
+      base_rom_url:
+        description: "Direct download URL for A71 LineageOS 23 (Android 16) base ROM (.zip)"
+        required: true
+        type: string
+      donor_rom_url:
+        description: "Direct download URL for Xiaomi Snapdragon HyperOS 3 (Android 16) Recovery (.zip) or Fastboot (.tgz) ROM"
+        required: true
+        type: string
+      fs_type:
+        description: "Repacked partition filesystem (ext4 recommended for A71 4.14 kernel)"
+        required: true
+        type: choice
+        default: "ext4"
+        options:
+          - ext4
+          - erofs
+      super_size_profile:
+        description: "Dynamic super partition limit profile"
+        required: true
+        type: choice
+        default: "safe_7.5gb"
+        options:
+          - safe_7.5gb
+          - extended_10.3gb
+      selinux_permissive:
+        description: "Patch boot.img cmdline to androidboot.selinux=permissive (recommended for initial bring-up)"
+        required: true
+        type: boolean
+        default: true
+      remove_miui_camera:
+        description: "Remove donor MiuiCamera (use GCam on A71)"
+        required: true
+        type: boolean
+        default: true
+      publish_release:
+        description: "Publish split flashable ZIP parts to GitHub Releases"
+        required: true
+        type: boolean
+        default: true
+      release_tag:
+        description: "GitHub Release tag (leave empty to auto-generate)"
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  port-rom:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+
+    env:
+      BASE_ROM_URL: ${{ inputs.base_rom_url }}
+      DONOR_ROM_URL: ${{ inputs.donor_rom_url }}
+      FS_TYPE: ${{ inputs.fs_type }}
+      SUPER_SIZE_PROFILE: ${{ inputs.super_size_profile }}
+      SELINUX_PERMISSIVE: ${{ inputs.selinux_permissive }}
+      REMOVE_MIUI_CAMERA: ${{ inputs.remove_miui_camera }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Verify helper unit tests
+        run: python3 -m unittest discover -s tests -v
+
+      - name: Setup environment and porting tools
+        run: bash scripts/00_setup_env.sh
+
+      - name: Download and extract base & donor ROMs
+        run: bash scripts/01_fetch_and_extract.sh
+
+      - name: Unpack donor partitions and snapshot metadata
+        run: bash scripts/02_unpack_images.sh
+
+      - name: Apply HyperOS 3 -> A71 patches
+        run: bash scripts/03_patch_port.sh
+
+      - name: Repack super.img and build flashable ZIP
+        run: bash scripts/04_repack_and_zip.sh
+
+      - name: Resolve release tag
+        if: inputs.publish_release
+        id: tag
+        run: |
+          if [[ -n "${{ inputs.release_tag }}" ]]; then
+            echo "name=${{ inputs.release_tag }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "name=a71-hyperos3-${{ inputs.fs_type }}-$(date -u +%Y%m%d-%H%M)" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Upload checksums and build metadata artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: a71-hyperos3-checksums-${{ github.run_id }}
+          path: |
+            out/SHA256SUMS.txt
+            work/meta/*
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Publish split release parts to GitHub Releases
+        if: inputs.publish_release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.tag.outputs.name }}
+          name: "HyperOS 3 Port — Galaxy A71 (${{ inputs.fs_type }} / ${{ inputs.super_size_profile }})"
+          body: |
+            Automated HyperOS 3 (Android 16) port for **Samsung Galaxy A71 4G (`SM-A715F` / `a71`)**.
+            - Filesystem: `${{ inputs.fs_type }}`
+            - Super profile: `${{ inputs.super_size_profile }}`
+            - SELinux permissive patch: `${{ inputs.selinux_permissive }}`
+            - MiuiCamera removed: `${{ inputs.remove_miui_camera }}`
+
+            Reassemble split parts before flashing in TWRP/OrangeFox:
+            - Windows CMD: `copy /b HyperOS3-a71-*.zip.001+HyperOS3-a71-*.zip.002 HyperOS3-a71.zip`
+            - Linux/macOS: `cat HyperOS3-a71-*.zip.* > HyperOS3-a71.zip`
+
+            Verify integrity with `SHA256SUMS.txt`. First install requires **Format Data**.
+          files: |
+            out/release_parts/*
+            out/SHA256SUMS.txt

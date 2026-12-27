@@ -1,0 +1,130 @@
+#!/sbin/sh
+# Recovery flasher for Samsung Galaxy A71 4G (SM-A715F / a71) HyperOS 3 Port
+# Pure POSIX sh — no bashisms, zero temp storage needed for super.img streaming.
+
+OUTFD="$2"
+ZIPFILE="$3"
+
+ui_print() {
+  if [ -n "$OUTFD" ] && [ "$OUTFD" -ge 0 ] 2>/dev/null; then
+    echo "ui_print $1" > "/proc/self/fd/$OUTFD"
+    echo "ui_print" > "/proc/self/fd/$OUTFD"
+  else
+    echo "$1"
+  fi
+}
+
+abort() {
+  ui_print "ERROR: $1"
+  exit 1
+}
+
+find_block() {
+  name="$1"
+  for base in /dev/block/by-name /dev/block/bootdevice/by-name; do
+    if [ -e "${base}/${name}" ]; then
+      echo "${base}/${name}"
+      return 0
+    fi
+  done
+  return 1
+}
+
+ui_print "========================================"
+ui_print "  HyperOS 3 Port Installer (Galaxy A71) "
+ui_print "========================================"
+
+# 1. Verify target device identity
+DEV_PROP="$(getprop ro.product.device 2>/dev/null)"
+PROD_PROP="$(getprop ro.build.product 2>/dev/null)"
+MODEL_PROP="$(getprop ro.boot.em.model 2>/dev/null)"
+
+case "${DEV_PROP}|${PROD_PROP}|${MODEL_PROP}" in
+  *a71*|*SM-A715*)
+    ui_print "Device check OK (${DEV_PROP} / ${MODEL_PROP})"
+    ;;
+  *)
+    abort "Incompatible device: device='${DEV_PROP}' product='${PROD_PROP}' model='${MODEL_PROP}'"
+    ;;
+esac
+
+# 2. Locate block devices
+SUPER_BLK="$(find_block super)" || abort "Block device 'super' not found"
+BOOT_BLK="$(find_block boot)" || abort "Block device 'boot' not found"
+VBMETA_BLK="$(find_block vbmeta)" || abort "Block device 'vbmeta' not found"
+DTBO_BLK="$(find_block dtbo 2>/dev/null || true)"
+
+# 3. Read metadata and validate physical super size BEFORE writing anything
+META_CONTENT="$(unzip -p "$ZIPFILE" "super/super.meta" 2>/dev/null)" || abort "Missing super/super.meta in ZIP"
+EXPECTED_SUPER_BYTES="$(echo "$META_CONTENT" | sed -n 's/^EXPECTED_SUPER_BYTES=//p' | head -n 1)"
+CHUNK_COUNT="$(echo "$META_CONTENT" | sed -n 's/^CHUNK_COUNT=//p' | head -n 1)"
+FS_TYPE="$(echo "$META_CONTENT" | sed -n 's/^FS_TYPE=//p' | head -n 1)"
+
+[ -n "$EXPECTED_SUPER_BYTES" ] || abort "Invalid super/super.meta (missing EXPECTED_SUPER_BYTES)"
+[ -n "$CHUNK_COUNT" ] || abort "Invalid super/super.meta (missing CHUNK_COUNT)"
+
+ACTUAL_SUPER_BYTES="$(blockdev --getsize64 "$SUPER_BLK" 2>/dev/null || echo 0)"
+ui_print "Super block size: ${ACTUAL_SUPER_BYTES} bytes (required: ${EXPECTED_SUPER_BYTES} bytes)"
+if [ "$ACTUAL_SUPER_BYTES" -lt "$EXPECTED_SUPER_BYTES" ]; then
+  abort "Physical super partition too small (${ACTUAL_SUPER_BYTES} < ${EXPECTED_SUPER_BYTES})"
+fi
+
+# 4. Verify SHA-256 checksums of all compressed super chunks before flashing
+SUMS_CONTENT="$(unzip -p "$ZIPFILE" "super/SHA256SUMS" 2>/dev/null)" || abort "Missing super/SHA256SUMS in ZIP"
+CHUNK_LIST=""
+ui_print "Verifying ${CHUNK_COUNT} super chunk checksum(s) (${FS_TYPE})..."
+
+OLD_IFS="$IFS"
+IFS='
+'
+for line in $SUMS_CONTENT; do
+  [ -z "$line" ] && continue
+  expected_hash="$(echo "$line" | awk '{print $1}')"
+  chunk_name="$(echo "$line" | awk '{print $2}' | sed 's/^\*//')"
+  [ -n "$expected_hash" ] && [ -n "$chunk_name" ] || abort "Malformed line in SHA256SUMS: $line"
+  actual_hash="$(unzip -p "$ZIPFILE" "super/${chunk_name}" | sha256sum | awk '{print $1}')"
+  if [ "$actual_hash" != "$expected_hash" ]; then
+    abort "Checksum mismatch for super/${chunk_name}"
+  fi
+  if [ -z "$CHUNK_LIST" ]; then
+    CHUNK_LIST="$chunk_name"
+  else
+    CHUNK_LIST="${CHUNK_LIST}
+${chunk_name}"
+  fi
+done
+IFS="$OLD_IFS"
+
+[ -n "$CHUNK_LIST" ] || abort "No super chunks found in super/SHA256SUMS"
+ui_print "All super chunk checksums verified."
+
+# 5. Stream decompressed super chunks directly to /dev/block/by-name/super
+ui_print "Flashing super partition (do not interrupt)..."
+(
+  IFS='
+'
+  for chunk_name in $CHUNK_LIST; do
+    unzip -p "$ZIPFILE" "super/${chunk_name}" | gzip -dc || exit 1
+  done
+) | dd of="$SUPER_BLK" bs=1048576 || abort "Failed while streaming super.img to ${SUPER_BLK}"
+sync
+
+# 6. Flash boot, dtbo (if present), and vbmeta
+ui_print "Flashing boot.img..."
+unzip -p "$ZIPFILE" "boot.img" | dd of="$BOOT_BLK" bs=1048576 || abort "Failed to flash boot.img"
+
+if [ -n "$DTBO_BLK" ] && unzip -Z1 "$ZIPFILE" 2>/dev/null | grep -qx "dtbo.img"; then
+  ui_print "Flashing dtbo.img..."
+  unzip -p "$ZIPFILE" "dtbo.img" | dd of="$DTBO_BLK" bs=1048576 || abort "Failed to flash dtbo.img"
+fi
+
+ui_print "Flashing AVB-disabled vbmeta.img..."
+unzip -p "$ZIPFILE" "vbmeta.img" | dd of="$VBMETA_BLK" bs=65536 || abort "Failed to flash vbmeta.img"
+
+sync
+ui_print "========================================"
+ui_print "  Flash complete!                       "
+ui_print "  First install: Wipe -> Format Data    "
+ui_print "  (type 'yes') before rebooting.        "
+ui_print "========================================"
+exit 0

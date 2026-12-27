@@ -1,0 +1,13 @@
+work/
+out/
+tools/
+*.img
+*.zip
+*.tgz
+*.tar.gz
+*.br
+*.dat
+*.bin
+__pycache__/
+*.py[cod]
+.pytest_cache/

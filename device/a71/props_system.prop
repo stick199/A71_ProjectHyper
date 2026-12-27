@@ -1,0 +1,22 @@
+# Samsung Galaxy A71 (SM-A715F) HyperOS 3 system property overrides
+ro.product.system.device=a71
+ro.product.system.model=SM-A715F
+ro.product.system.manufacturer=samsung
+ro.product.system.brand=samsung
+
+# Disable donor-specific verification and incompatible background daemons
+ro.miui.has_security_keyboard=0
+ro.miui.support_miui_ime_bottom=0
+persist.sys.miui_scout_enable=false
+persist.miui.extm.enable=0
+
+# Stability & graphics compatibility on Adreno 618 / kernel 4.14
+debug.sf.enable_hwc_vds=0
+debug.hwui.renderer=skiagl
+persist.sys.sf.color_saturation=1.0
+ro.surface_flinger.protected_contents=false
+
+# Early bring-up ADB logging (disable once daily-driver stable if desired)
+persist.sys.usb.config=mtp,adb
+ro.adb.secure=0
+ro.debuggable=1

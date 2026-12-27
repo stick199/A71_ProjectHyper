@@ -1,0 +1,28 @@
+# Samsung Galaxy A71 (SM-A715F) HyperOS 3 product property overrides
+ro.sf.lcd_density=420
+persist.sys.miui_optimization=true
+
+# 60Hz AMOLED panel lock (SM-A715F has no high-refresh-rate mode)
+ro.surface_flinger.use_content_detection_for_refresh_rate=false
+ro.surface_flinger.set_idle_timer_ms=0
+ro.surface_flinger.set_touch_timer_ms=0
+ro.vendor.display.default_fps=60
+ro.product.vendor.refresh_rate=60
+
+# Blur stability on Adreno 618 / older HWC
+ro.sf.blurs_supported=1
+persist.sys.background_blur_supported=true
+persist.sys.background_blur_status_default=false
+
+# Telephony & audio defaults for Qualcomm sm7150 AOSP vendor
+ro.telephony.default_network=9,9
+telephony.lteOnCdmaDevice=0
+ro.config.vc_call_vol_steps=7
+ro.config.media_vol_steps=15
+
+# Disable incompatible Xiaomi-only hardware features
+ro.hardware.fp.fod=false
+ro.miui.has_cust_partition=false
+ro.miui.has_mi_ext=false
+persist.vendor.sensors.enable.mag_filter=false
+ro.config.low_ram=false
