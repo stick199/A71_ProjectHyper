@@ -104,6 +104,24 @@ exec "${SCRIPT_DIR}/../libexec/e2fsdroid" "$@"
 EOF
 chmod +x "${TOOLS_BIN}/e2fsdroid"
 
+# Generate AOSP-compatible mke2fs.conf so mke2fs never inherits Ubuntu 26.04's
+# orphan_file / metadata_csum_seed features (incompatible with AOSP mke2fs and Linux 4.14).
+cat > "${REPO_ROOT}/tools/mke2fs.conf" <<'EOF'
+[defaults]
+	base_features = sparse_super,large_file,filetype,resize_inode,dir_index,ext_attr
+	default_mntopts = acl,user_xattr
+	enable_periodic_fsck = 0
+	blocksize = 4096
+	inode_size = 256
+	inode_ratio = 16384
+
+[fs_types]
+	ext4 = {
+		features = has_journal,extent,huge_file,flex_bg,uninit_bg,dir_nlink,extra_isize
+		inode_size = 256
+	}
+EOF
+
 # Use matched AOSP mke2fs (compatible with AOSP e2fsdroid and A71 kernel 4.14) when available.
 if [[ -f "${MKE2FS_SRC}" ]]; then
   cp -f "${MKE2FS_SRC}" "${TOOLS_LIBEXEC}/mke2fs"
@@ -111,13 +129,21 @@ if [[ -f "${MKE2FS_SRC}" ]]; then
   cat > "${TOOLS_BIN}/mke2fs" <<'EOF'
 #!/usr/bin/env bash
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+export MKE2FS_CONFIG="${SCRIPT_DIR}/../mke2fs.conf"
 export LD_LIBRARY_PATH="${SCRIPT_DIR}/../libexec/lib64:${SCRIPT_DIR}/../lib64:${LD_LIBRARY_PATH:-}"
 exec "${SCRIPT_DIR}/../libexec/mke2fs" "$@"
 EOF
   chmod +x "${TOOLS_BIN}/mke2fs"
 elif command -v mke2fs >/dev/null 2>&1; then
-  log "WARNING: AOSP mke2fs not found; falling back to system mke2fs"
-  ln -sf "$(command -v mke2fs)" "${TOOLS_BIN}/mke2fs"
+  log "WARNING: AOSP mke2fs not found; falling back to system mke2fs with AOSP mke2fs.conf"
+  SYS_MKE2FS="$(command -v mke2fs)"
+  cat > "${TOOLS_BIN}/mke2fs" <<EOF
+#!/usr/bin/env bash
+SCRIPT_DIR="\$(cd "\$(dirname "\${BASH_SOURCE[0]}")" && pwd)"
+export MKE2FS_CONFIG="\${SCRIPT_DIR}/../mke2fs.conf"
+exec "${SYS_MKE2FS}" "\$@"
+EOF
+  chmod +x "${TOOLS_BIN}/mke2fs"
 else
   echo "ERROR: Neither AOSP nor system mke2fs found" >&2
   exit 1
