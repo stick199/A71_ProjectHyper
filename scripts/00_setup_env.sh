@@ -72,7 +72,7 @@ if [[ -n "${LPDUMPS_TOOL}" ]]; then
 fi
 rm -rf "${TMP_PART}"
 
-log "Downloading e2fsdroid + lib64 from toraidl/HyperOS-Port-Python..."
+log "Downloading e2fsdroid, mke2fs + lib64 from toraidl/HyperOS-Port-Python..."
 TMP_HYP="${REPO_ROOT}/work/hyp_tools"
 rm -rf "${TMP_HYP}"
 git clone --depth=1 --filter=blob:none --sparse https://github.com/toraidl/HyperOS-Port-Python.git "${TMP_HYP}"
@@ -81,6 +81,7 @@ git clone --depth=1 --filter=blob:none --sparse https://github.com/toraidl/Hyper
   git sparse-checkout set bin/linux/x86_64
 )
 E2FS_SRC="${TMP_HYP}/bin/linux/x86_64/e2fsdroid"
+MKE2FS_SRC="${TMP_HYP}/bin/linux/x86_64/mke2fs"
 LIB64_SRC="${TMP_HYP}/bin/linux/x86_64/lib64"
 if [[ ! -f "${E2FS_SRC}" ]]; then
   echo "ERROR: e2fsdroid not found in toraidl/HyperOS-Port-Python" >&2
@@ -93,7 +94,6 @@ if [[ -d "${LIB64_SRC}" ]]; then
   cp -a "${LIB64_SRC}" "${TOOLS_LIBEXEC}/lib64"
   cp -a "${LIB64_SRC}" "${TOOLS_LIB64}"
 fi
-rm -rf "${TMP_HYP}"
 
 # Wrapper ensures sudo retains LD_LIBRARY_PATH when invoking e2fsdroid.
 cat > "${TOOLS_BIN}/e2fsdroid" <<'EOF'
@@ -104,13 +104,25 @@ exec "${SCRIPT_DIR}/../libexec/e2fsdroid" "$@"
 EOF
 chmod +x "${TOOLS_BIN}/e2fsdroid"
 
-# Use Ubuntu's native e2fsprogs mke2fs cleanly.
-if command -v mke2fs >/dev/null 2>&1; then
+# Use matched AOSP mke2fs (compatible with AOSP e2fsdroid and A71 kernel 4.14) when available.
+if [[ -f "${MKE2FS_SRC}" ]]; then
+  cp -f "${MKE2FS_SRC}" "${TOOLS_LIBEXEC}/mke2fs"
+  chmod +x "${TOOLS_LIBEXEC}/mke2fs"
+  cat > "${TOOLS_BIN}/mke2fs" <<'EOF'
+#!/usr/bin/env bash
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+export LD_LIBRARY_PATH="${SCRIPT_DIR}/../libexec/lib64:${SCRIPT_DIR}/../lib64:${LD_LIBRARY_PATH:-}"
+exec "${SCRIPT_DIR}/../libexec/mke2fs" "$@"
+EOF
+  chmod +x "${TOOLS_BIN}/mke2fs"
+elif command -v mke2fs >/dev/null 2>&1; then
+  log "WARNING: AOSP mke2fs not found; falling back to system mke2fs"
   ln -sf "$(command -v mke2fs)" "${TOOLS_BIN}/mke2fs"
 else
-  echo "ERROR: System mke2fs not found" >&2
+  echo "ERROR: Neither AOSP nor system mke2fs found" >&2
   exit 1
 fi
+rm -rf "${TMP_HYP}"
 
 log "Downloading latest payload-dumper-go..."
 PDG_URL="$(curl -fsSL "https://api.github.com/repos/ssut/payload-dumper-go/releases/latest" \
@@ -189,6 +201,7 @@ done
 smoke_check_pattern "lpmake" "usage|metadata-size|version" "${TOOLS_BIN}/lpmake" --help
 smoke_check_pattern "lpunpack" "usage|lpunpack" "${TOOLS_BIN}/lpunpack" --help
 smoke_check_pattern "e2fsdroid" "usage|e2fsdroid" "${TOOLS_BIN}/e2fsdroid" -h
+smoke_check_pattern "mke2fs" "usage|mke2fs" "${TOOLS_BIN}/mke2fs" -V
 smoke_check_pattern "avbtool" "usage|make_vbmeta_image" "${TOOLS_BIN}/avbtool" --help
 smoke_check_pattern "payload-dumper-go" "usage|partitions" "${TOOLS_BIN}/payload-dumper-go" -h
 smoke_check_pattern "fsck.erofs" "usage|extract" fsck.erofs --help
@@ -196,6 +209,31 @@ smoke_check_pattern "mkfs.erofs" "usage|mkfs\.erofs" mkfs.erofs --help
 if [[ "${SELINUX_PERMISSIVE}" == "true" ]]; then
   smoke_check_pattern "magiskboot" "usage|unpack|magiskboot" "${TOOLS_BIN}/magiskboot"
 fi
+
+log "Running end-to-end 4 MiB ext4 repack smoke test..."
+SMOKE_DIR="${REPO_ROOT}/work/smoke_ext4"
+rm -rf "${SMOKE_DIR}"
+mkdir -p "${SMOKE_DIR}/src/bin" "${SMOKE_DIR}/src/etc"
+echo "#!/bin/sh" > "${SMOKE_DIR}/src/bin/hello"
+chmod 755 "${SMOKE_DIR}/src/bin/hello"
+ln -s hello "${SMOKE_DIR}/src/bin/hello_link"
+echo "ro.smoke=1" > "${SMOKE_DIR}/src/etc/test.prop"
+SMOKE_FS="${SMOKE_DIR}/test_fs_config"
+SMOKE_FC="${SMOKE_DIR}/test_file_contexts"
+SMOKE_IMG="${SMOKE_DIR}/test.img"
+python3 "${REPO_ROOT}/scripts/fs_config_sync.py" snapshot "${SMOKE_DIR}/src" test "${SMOKE_FS}" "${SMOKE_FC}"
+"${TOOLS_BIN}/mke2fs" -O ^has_journal -L test -I 256 -N 256 -m 0 -t ext4 -b 4096 -q "${SMOKE_IMG}" 1024
+sudo "${TOOLS_BIN}/e2fsdroid" -e -T 1640995200 -S "${SMOKE_FC}" -C "${SMOKE_FS}" -a /test -f "${SMOKE_DIR}/src" "${SMOKE_IMG}"
+sudo chown "$(id -u):$(id -g)" "${SMOKE_IMG}"
+smoke_rc=0
+e2fsck -fy "${SMOKE_IMG}" >/dev/null || smoke_rc=$?
+if [[ "${smoke_rc}" -ge 2 ]]; then
+  echo "ERROR: Smoke test e2fsck failed with exit code ${smoke_rc}" >&2
+  exit "${smoke_rc}"
+fi
+resize2fs -f -M "${SMOKE_IMG}" >/dev/null
+rm -rf "${SMOKE_DIR}"
+log "Smoke test OK: ext4 mke2fs + e2fsdroid -e + e2fsck + resize2fs"
 
 if [[ -n "${GITHUB_PATH:-}" ]]; then
   echo "${TOOLS_BIN}" >> "${GITHUB_PATH}"

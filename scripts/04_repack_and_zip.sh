@@ -72,8 +72,10 @@ repack_partition() {
 
     log "Building ext4 image ${part}.img (${total_bytes} bytes, ${blocks} blocks, ${total_inodes} inodes)..."
     truncate -s "${total_bytes}" "${out_img}"
-    mke2fs -t ext4 -b 4096 -N "${total_inodes}" -O ^has_journal -L "${part}" -m 0 -q "${out_img}" "${blocks}"
+    "${REPO_ROOT}/tools/bin/mke2fs" -O ^has_journal -L "${part}" -I 256 -N "${total_inodes}" -m 0 -t ext4 -b 4096 -q "${out_img}" "${blocks}"
+    # -e selects raw ext4 (unix_io_manager) instead of Android sparse I/O.
     sudo "${REPO_ROOT}/tools/bin/e2fsdroid" \
+      -e \
       -T 1640995200 \
       -S "${fc_cfg}" \
       -C "${fs_cfg}" \
@@ -87,6 +89,21 @@ repack_partition() {
       echo "ERROR: e2fsck failed on ${out_img} with exit code ${e2fsck_rc}" >&2
       exit "${e2fsck_rc}"
     fi
+    log "Shrinking ${part}.img with resize2fs -f -M..."
+    resize2fs -f -M "${out_img}" >/dev/null
+    e2fsck_rc=0
+    e2fsck -fy "${out_img}" >/dev/null || e2fsck_rc=$?
+    if [[ "${e2fsck_rc}" -ge 2 ]]; then
+      echo "ERROR: Post-resize e2fsck failed on ${out_img} with exit code ${e2fsck_rc}" >&2
+      exit "${e2fsck_rc}"
+    fi
+    local final_size
+    final_size="$(stat -c%s "${out_img}")"
+    if (( final_size % 4096 != 0 )); then
+      echo "ERROR: Repacked image ${out_img} size (${final_size}) is not 4096-byte aligned" >&2
+      exit 1
+    fi
+    log "Packed ${part}.img final size: ${final_size} bytes"
   else
     log "Building erofs image ${part}.img (lz4hc,9)..."
     sudo mkfs.erofs -zlz4hc,9 -T 1640995200 \
