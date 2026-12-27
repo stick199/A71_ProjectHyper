@@ -128,6 +128,13 @@ class FsConfigSyncTests(unittest.TestCase):
             fs_text = fs_cfg.read_text(encoding="utf-8")
             fc_text = fc_cfg.read_text(encoding="utf-8")
 
+            fs_lines = fs_text.splitlines()
+            self.assertIn(" 0 0 0755", fs_lines)
+            self.assertIn("/ 0 0 0755", fs_lines)
+            self.assertIn("lost+found 0 0 0700", fs_lines)
+            self.assertIn("product/lost+found 0 0 0700", fs_lines)
+            self.assertEqual(sum(1 for ln in fs_lines if ln.startswith("product ")), 1)
+            self.assertEqual(sum(1 for ln in fs_lines if ln.startswith("/ ")), 1)
             self.assertNotIn("OldApp", fs_text)
             self.assertNotIn("OldApp", fc_text)
             self.assertIn("product/bin/new_tool 0 2000 0755", fs_text)
@@ -137,7 +144,7 @@ class FsConfigSyncTests(unittest.TestCase):
 
             # Every emitted regex pattern in file_contexts must compile cleanly
             fc_lines = fc_text.splitlines()
-            self.assertEqual(fc_lines[0], "/product(/.*)? u:object_r:system_file:s0")
+            self.assertEqual(fc_lines[0], "/.* u:object_r:system_file:s0")
             self.assertEqual(fc_lines.count(fc_lines[0]), 1)
             for line in fc_lines:
                 pattern = line.split(None, 1)[0]

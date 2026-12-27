@@ -120,6 +120,10 @@ cat > "${REPO_ROOT}/tools/mke2fs.conf" <<'EOF'
 		features = has_journal,extent,huge_file,flex_bg,uninit_bg,dir_nlink,extra_isize
 		inode_size = 256
 	}
+	small = {
+		blocksize = 4096
+		inode_size = 256
+	}
 EOF
 
 # Use matched AOSP mke2fs (compatible with AOSP e2fsdroid and A71 kernel 4.14) when available.
@@ -236,7 +240,7 @@ if [[ "${SELINUX_PERMISSIVE}" == "true" ]]; then
   smoke_check_pattern "magiskboot" "usage|unpack|magiskboot" "${TOOLS_BIN}/magiskboot"
 fi
 
-log "Running end-to-end 4 MiB ext4 repack smoke test..."
+log "Running end-to-end 4 MiB ext4 repack smoke tests (-a /test and -a /)..."
 SMOKE_DIR="${REPO_ROOT}/work/smoke_ext4"
 rm -rf "${SMOKE_DIR}"
 mkdir -p "${SMOKE_DIR}/src/bin" "${SMOKE_DIR}/src/etc"
@@ -244,22 +248,31 @@ echo "#!/bin/sh" > "${SMOKE_DIR}/src/bin/hello"
 chmod 755 "${SMOKE_DIR}/src/bin/hello"
 ln -s hello "${SMOKE_DIR}/src/bin/hello_link"
 echo "ro.smoke=1" > "${SMOKE_DIR}/src/etc/test.prop"
-SMOKE_FS="${SMOKE_DIR}/test_fs_config"
-SMOKE_FC="${SMOKE_DIR}/test_file_contexts"
-SMOKE_IMG="${SMOKE_DIR}/test.img"
-python3 "${REPO_ROOT}/scripts/fs_config_sync.py" snapshot "${SMOKE_DIR}/src" test "${SMOKE_FS}" "${SMOKE_FC}"
-"${TOOLS_BIN}/mke2fs" -O ^has_journal -L test -I 256 -N 256 -m 0 -t ext4 -b 4096 -q "${SMOKE_IMG}" 1024
-sudo "${TOOLS_BIN}/e2fsdroid" -e -T 1640995200 -S "${SMOKE_FC}" -C "${SMOKE_FS}" -a /test -f "${SMOKE_DIR}/src" "${SMOKE_IMG}"
-sudo chown "$(id -u):$(id -g)" "${SMOKE_IMG}"
-smoke_rc=0
-e2fsck -fy "${SMOKE_IMG}" >/dev/null || smoke_rc=$?
-if [[ "${smoke_rc}" -ge 2 ]]; then
-  echo "ERROR: Smoke test e2fsck failed with exit code ${smoke_rc}" >&2
-  exit "${smoke_rc}"
-fi
-resize2fs -f -M "${SMOKE_IMG}" >/dev/null
+
+run_ext4_smoke() {
+  local part_name="$1"
+  local mount_point="$2"
+  local s_fs="${SMOKE_DIR}/${part_name}_fs_config"
+  local s_fc="${SMOKE_DIR}/${part_name}_file_contexts"
+  local s_img="${SMOKE_DIR}/${part_name}.img"
+
+  python3 "${REPO_ROOT}/scripts/fs_config_sync.py" snapshot "${SMOKE_DIR}/src" "${part_name}" "${s_fs}" "${s_fc}"
+  "${TOOLS_BIN}/mke2fs" -O ^has_journal -L "${part_name}" -I 256 -N 256 -m 0 -t ext4 -b 4096 -q "${s_img}" 1024
+  sudo "${TOOLS_BIN}/e2fsdroid" -e -T 1640995200 -S "${s_fc}" -C "${s_fs}" -a "${mount_point}" -f "${SMOKE_DIR}/src" "${s_img}"
+  sudo chown "$(id -u):$(id -g)" "${s_img}"
+  local smoke_rc=0
+  e2fsck -fy "${s_img}" >/dev/null || smoke_rc=$?
+  if [[ "${smoke_rc}" -ge 2 ]]; then
+    echo "ERROR: Smoke test (${part_name}) e2fsck failed with exit code ${smoke_rc}" >&2
+    exit "${smoke_rc}"
+  fi
+  resize2fs -f -M "${s_img}" >/dev/null
+  log "Smoke test OK: ext4 repack (${part_name}, mount=${mount_point})"
+}
+
+run_ext4_smoke "test" "/test"
+run_ext4_smoke "system" "/"
 rm -rf "${SMOKE_DIR}"
-log "Smoke test OK: ext4 mke2fs + e2fsdroid -e + e2fsck + resize2fs"
 
 if [[ -n "${GITHUB_PATH:-}" ]]; then
   echo "${TOOLS_BIN}" >> "${GITHUB_PATH}"

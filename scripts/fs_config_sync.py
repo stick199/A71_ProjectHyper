@@ -109,17 +109,23 @@ def _write_lf(path: Path, lines: list[str]) -> None:
 
 
 def _fallback_fc_line(part_name: str) -> tuple[str, str]:
-    """Return (pattern, full_line) fallback SELinux rule so lost+found always labels cleanly."""
-    if part_name == "system":
-        pattern = "/.*"
-        ctx = "u:object_r:system_file:s0"
-    elif part_name in ("vendor", "odm"):
-        pattern = f"/{part_name}(/.*)?"
-        ctx = "u:object_r:vendor_file:s0"
-    else:
-        pattern = f"/{part_name}(/.*)?"
-        ctx = "u:object_r:system_file:s0"
+    """Return (pattern, full_line) universal fallback SELinux rule so /, lost+found, and /<part>/lost+found match."""
+    pattern = "/.*"
+    ctx = "u:object_r:vendor_file:s0" if part_name in ("vendor", "odm") else "u:object_r:system_file:s0"
     return pattern, f"{pattern} {ctx}"
+
+
+def _special_fs_config_entries(part_name: str) -> list[tuple[str, str]]:
+    """Special root and lost+found entries required by AOSP e2fsdroid canned_fs_config."""
+    entries: list[tuple[str, str]] = [
+        ("", " 0 0 0755"),
+        ("/", "/ 0 0 0755"),
+        ("lost+found", "lost+found 0 0 0700"),
+    ]
+    if part_name != "system":
+        entries.append((part_name, f"{part_name} 0 0 0755"))
+        entries.append((f"{part_name}/lost+found", f"{part_name}/lost+found 0 0 0700"))
+    return entries
 
 
 def snapshot(root_dir: Path, part_name: str, out_fs_config: Path, out_file_contexts: Path) -> int:
@@ -129,7 +135,13 @@ def snapshot(root_dir: Path, part_name: str, out_fs_config: Path, out_file_conte
 
     fallback_pat, fallback_line = _fallback_fc_line(part_name)
     fs_lines: list[str] = []
+    emitted_fs_keys: set[str] = set()
     fc_lines: list[str] = [fallback_line]
+
+    for sp_key, sp_line in _special_fs_config_entries(part_name):
+        if sp_key not in emitted_fs_keys:
+            fs_lines.append(sp_line)
+            emitted_fs_keys.add(sp_key)
 
     for rel, full, is_dir, is_link in _walk_tree(root_dir):
         key = _fs_config_key(part_name, rel)
@@ -151,7 +163,9 @@ def snapshot(root_dir: Path, part_name: str, out_fs_config: Path, out_file_conte
 
         # e2fsdroid canned_fs_config expects 4 columns (path uid gid mode);
         # column 5 is parsed as capabilities, NOT a symlink target.
-        fs_lines.append(f"{key} {uid} {gid} {mode_oct}")
+        if key not in emitted_fs_keys:
+            fs_lines.append(f"{key} {uid} {gid} {mode_oct}")
+            emitted_fs_keys.add(key)
 
         ctx = _get_selinux_xattr(full) or _default_selinux_context(part_name, rel)
         escaped = _escape_fc_path(fc_path)
@@ -168,11 +182,12 @@ def _parse_fs_config(path: Path) -> dict[str, str]:
     if not path.is_file():
         return entries
     for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
-        stripped = line.strip()
-        if not stripped:
+        raw = line.rstrip("\r\n")
+        if not raw or not raw.strip():
             continue
-        key = stripped.split(" ", 1)[0]
-        entries[key] = stripped
+        # Preserve leading space: " 0 0 0755" maps to key "" (AOSP root entry).
+        key = raw.split(" ", 1)[0]
+        entries[key] = raw
     return entries
 
 
@@ -202,11 +217,18 @@ def sync(root_dir: Path, part_name: str, fs_config_path: Path, file_contexts_pat
     existing_fc = _parse_file_contexts(file_contexts_path)
 
     fallback_pat, fallback_line = _fallback_fc_line(part_name)
+    special_entries = _special_fs_config_entries(part_name)
     new_fs_lines: list[str] = []
+    emitted_fs_keys: set[str] = set()
     new_fc_lines: list[str] = [existing_fc.get(fallback_pat, fallback_line)]
     live_fs_keys: set[str] = set()
-    live_fc_keys: set[str] = {fallback_pat}
     added = 0
+
+    for sp_key, sp_line in special_entries:
+        if sp_key not in emitted_fs_keys:
+            new_fs_lines.append(existing_fs.get(sp_key, sp_line))
+            emitted_fs_keys.add(sp_key)
+            live_fs_keys.add(sp_key)
 
     for rel, full, is_dir, is_link in _walk_tree(root_dir):
         key = _fs_config_key(part_name, rel)
@@ -214,19 +236,20 @@ def sync(root_dir: Path, part_name: str, fs_config_path: Path, file_contexts_pat
         escaped = _escape_fc_path(fc_path)
 
         live_fs_keys.add(key)
-        live_fc_keys.add(escaped)
 
-        if key in existing_fs:
-            # Normalize any legacy 5-column symlink line down to 4 columns.
-            parts = existing_fs[key].split()
-            if len(parts) >= 5 and is_link:
-                new_fs_lines.append(" ".join(parts[:4]))
+        if key not in emitted_fs_keys:
+            if key in existing_fs:
+                # Normalize any legacy 5-column symlink line down to 4 columns.
+                parts = existing_fs[key].split()
+                if len(parts) >= 5 and is_link:
+                    new_fs_lines.append(" ".join(parts[:4]))
+                else:
+                    new_fs_lines.append(existing_fs[key])
             else:
-                new_fs_lines.append(existing_fs[key])
-        else:
-            uid, gid, mode_oct = _default_mode_uid_gid(rel, is_dir, is_link)
-            new_fs_lines.append(f"{key} {uid} {gid} {mode_oct}")
-            added += 1
+                uid, gid, mode_oct = _default_mode_uid_gid(rel, is_dir, is_link)
+                new_fs_lines.append(f"{key} {uid} {gid} {mode_oct}")
+                added += 1
+            emitted_fs_keys.add(key)
 
         if escaped != fallback_pat:
             if escaped in existing_fc:
