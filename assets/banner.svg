@@ -1,0 +1,80 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="360" viewBox="0 0 1280 360" role="img" aria-label="Project Hyper — HyperOS 3.0 for Samsung Galaxy A71">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#060B18"/>
+      <stop offset="48%" stop-color="#0E1A36"/>
+      <stop offset="100%" stop-color="#091224"/>
+    </linearGradient>
+    <radialGradient id="orbLeft" cx="18%" cy="22%" r="48%">
+      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.34"/>
+      <stop offset="55%" stop-color="#2563EB" stop-opacity="0.12"/>
+      <stop offset="100%" stop-color="#060B18" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="orbRight" cx="84%" cy="76%" r="50%">
+      <stop offset="0%" stop-color="#818CF8" stop-opacity="0.32"/>
+      <stop offset="50%" stop-color="#F97316" stop-opacity="0.14"/>
+      <stop offset="100%" stop-color="#060B18" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="titleGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="55%" stop-color="#DBEAFE"/>
+      <stop offset="100%" stop-color="#7DD3FC"/>
+    </linearGradient>
+    <linearGradient id="accentLine" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0"/>
+      <stop offset="30%" stop-color="#38BDF8" stop-opacity="0.85"/>
+      <stop offset="70%" stop-color="#818CF8" stop-opacity="0.85"/>
+      <stop offset="100%" stop-color="#F97316" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="cardStroke" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.22"/>
+      <stop offset="50%" stop-color="#38BDF8" stop-opacity="0.10"/>
+      <stop offset="100%" stop-color="#818CF8" stop-opacity="0.22"/>
+    </linearGradient>
+    <pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse">
+      <path d="M 40 0 L 0 0 0 40" fill="none" stroke="#94A3B8" stroke-opacity="0.06" stroke-width="1"/>
+    </pattern>
+  </defs>
+
+  <rect width="1280" height="360" rx="22" fill="url(#bg)"/>
+  <rect width="1280" height="360" rx="22" fill="url(#grid)"/>
+  <rect width="1280" height="360" rx="22" fill="url(#orbLeft)"/>
+  <rect width="1280" height="360" rx="22" fill="url(#orbRight)"/>
+
+  <!-- Glassmorphic decorative arcs -->
+  <path d="M -40 270 C 260 150, 560 360, 1320 120" fill="none" stroke="#38BDF8" stroke-opacity="0.18" stroke-width="2"/>
+  <path d="M -20 310 C 340 190, 740 330, 1310 70" fill="none" stroke="#818CF8" stroke-opacity="0.14" stroke-width="1.5"/>
+
+  <!-- Subtle inner glass frame -->
+  <rect x="20" y="20" width="1240" height="320" rx="18" fill="none" stroke="url(#cardStroke)" stroke-width="1.2"/>
+
+  <!-- Top eyebrow label -->
+  <text x="640" y="88" text-anchor="middle" fill="#7DD3FC" font-family="Segoe UI, Inter, system-ui, -apple-system, sans-serif" font-size="14" font-weight="600" letter-spacing="5">SAMSUNG GALAXY A71 4G &#x2022; CUSTOM ROM PORT</text>
+
+  <!-- Main hero title -->
+  <text x="640" y="168" text-anchor="middle" fill="url(#titleGrad)" font-family="Segoe UI, Inter, system-ui, -apple-system, sans-serif" font-size="76" font-weight="800" letter-spacing="6">PROJECT HYPER</text>
+
+  <!-- Accent divider -->
+  <rect x="340" y="190" width="600" height="3" rx="1.5" fill="url(#accentLine)"/>
+
+  <!-- Subtitle -->
+  <text x="640" y="232" text-anchor="middle" fill="#CBD5E1" font-family="Segoe UI, Inter, system-ui, -apple-system, sans-serif" font-size="22" font-weight="500">HyperOS 3.0 (Android 16) for Samsung Galaxy A71 (SM-A715F)</text>
+
+  <!-- Bottom feature pills -->
+  <g font-family="Segoe UI, Inter, system-ui, -apple-system, sans-serif" font-size="13.5" font-weight="600" text-anchor="middle">
+    <rect x="148" y="274" width="210" height="36" rx="18" fill="#0F172A" fill-opacity="0.72" stroke="#38BDF8" stroke-opacity="0.45"/>
+    <text x="253" y="297" fill="#E0F2FE">Snapdragon 730 (sm7150)</text>
+
+    <rect x="374" y="274" width="136" height="36" rx="18" fill="#0F172A" fill-opacity="0.72" stroke="#3DDC84" stroke-opacity="0.48"/>
+    <text x="442" y="297" fill="#DCFCE7">Android 16</text>
+
+    <rect x="526" y="274" width="214" height="36" rx="18" fill="#0F172A" fill-opacity="0.72" stroke="#F97316" stroke-opacity="0.50"/>
+    <text x="633" y="297" fill="#FFEDD5">GARNET OS3.0.307.0</text>
+
+    <rect x="756" y="274" width="210" height="36" rx="18" fill="#0F172A" fill-opacity="0.72" stroke="#818CF8" stroke-opacity="0.48"/>
+    <text x="861" y="297" fill="#E0E7FF">ext4 &#x2022; Dynamic Super</text>
+
+    <rect x="982" y="274" width="150" height="36" rx="18" fill="#0F172A" fill-opacity="0.72" stroke="#94A3B8" stroke-opacity="0.42"/>
+    <text x="1057" y="297" fill="#F1F5F9">by @stick199</text>
+  </g>
+</svg>
