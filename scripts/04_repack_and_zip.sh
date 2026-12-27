@@ -60,26 +60,33 @@ repack_partition() {
     "${src_dir}" "${part}" "${fs_cfg}" "${fc_cfg}"
 
   if [[ "${FS_TYPE}" == "ext4" ]]; then
-    local raw_bytes headroom_bytes total_bytes blocks
+    local raw_bytes headroom_bytes total_bytes blocks inode_count total_inodes e2fsck_rc
     raw_bytes="$(sudo du -sb "${src_dir}" | awk '{print $1}')"
+    inode_count="$(sudo find "${src_dir}" | wc -l)"
+    total_inodes=$(( inode_count + 4096 ))
     headroom_bytes=$((EXT4_HEADROOM_MB * 1024 * 1024))
-    # Add 5% inode/filesystem overhead + configured headroom, aligned to 4096 bytes.
-    total_bytes=$(( raw_bytes + (raw_bytes / 20) + headroom_bytes ))
+    # Add 10% filesystem overhead + configured headroom, aligned to 4096 bytes.
+    total_bytes=$(( raw_bytes + (raw_bytes / 10) + headroom_bytes ))
     blocks=$(( (total_bytes + 4095) / 4096 ))
     total_bytes=$(( blocks * 4096 ))
 
-    log "Building ext4 image ${part}.img (${total_bytes} bytes, ${blocks} blocks)..."
+    log "Building ext4 image ${part}.img (${total_bytes} bytes, ${blocks} blocks, ${total_inodes} inodes)..."
     truncate -s "${total_bytes}" "${out_img}"
-    mke2fs -t ext4 -b 4096 -O ^has_journal -L "${part}" -m 0 -q "${out_img}" "${blocks}"
+    mke2fs -t ext4 -b 4096 -N "${total_inodes}" -O ^has_journal -L "${part}" -m 0 -q "${out_img}" "${blocks}"
     sudo "${REPO_ROOT}/tools/bin/e2fsdroid" \
-      -e \
+      -T 1640995200 \
       -S "${fc_cfg}" \
       -C "${fs_cfg}" \
       -a "${mount_point}" \
       -f "${src_dir}" \
       "${out_img}"
     sudo chown "$(id -u):$(id -g)" "${out_img}"
-    e2fsck -fy "${out_img}" >/dev/null || true
+    e2fsck_rc=0
+    e2fsck -fy "${out_img}" >/dev/null || e2fsck_rc=$?
+    if [[ "${e2fsck_rc}" -ge 2 ]]; then
+      echo "ERROR: e2fsck failed on ${out_img} with exit code ${e2fsck_rc}" >&2
+      exit "${e2fsck_rc}"
+    fi
   else
     log "Building erofs image ${part}.img (lz4hc,9)..."
     sudo mkfs.erofs -zlz4hc,9 -T 1640995200 \

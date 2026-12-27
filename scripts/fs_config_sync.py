@@ -108,13 +108,28 @@ def _write_lf(path: Path, lines: list[str]) -> None:
     path.write_bytes(text.encode("utf-8"))
 
 
+def _fallback_fc_line(part_name: str) -> tuple[str, str]:
+    """Return (pattern, full_line) fallback SELinux rule so lost+found always labels cleanly."""
+    if part_name == "system":
+        pattern = "/.*"
+        ctx = "u:object_r:system_file:s0"
+    elif part_name in ("vendor", "odm"):
+        pattern = f"/{part_name}(/.*)?"
+        ctx = "u:object_r:vendor_file:s0"
+    else:
+        pattern = f"/{part_name}(/.*)?"
+        ctx = "u:object_r:system_file:s0"
+    return pattern, f"{pattern} {ctx}"
+
+
 def snapshot(root_dir: Path, part_name: str, out_fs_config: Path, out_file_contexts: Path) -> int:
     """Walk root_dir and emit fs_config and file_contexts files."""
     if not root_dir.is_dir():
         raise FileNotFoundError(f"Partition directory does not exist: {root_dir}")
 
+    fallback_pat, fallback_line = _fallback_fc_line(part_name)
     fs_lines: list[str] = []
-    fc_lines: list[str] = []
+    fc_lines: list[str] = [fallback_line]
 
     for rel, full, is_dir, is_link in _walk_tree(root_dir):
         key = _fs_config_key(part_name, rel)
@@ -134,15 +149,14 @@ def snapshot(root_dir: Path, part_name: str, out_fs_config: Path, out_file_conte
         if not is_root and (uid >= 1000 and uid not in (1000, 1001, 1002, 2000) or os.name == "nt"):
             uid, gid, mode_oct = _default_mode_uid_gid(rel, is_dir, is_link)
 
-        if is_link:
-            target = os.readlink(full)
-            fs_lines.append(f"{key} {uid} {gid} {mode_oct} {target}")
-        else:
-            fs_lines.append(f"{key} {uid} {gid} {mode_oct}")
+        # e2fsdroid canned_fs_config expects 4 columns (path uid gid mode);
+        # column 5 is parsed as capabilities, NOT a symlink target.
+        fs_lines.append(f"{key} {uid} {gid} {mode_oct}")
 
         ctx = _get_selinux_xattr(full) or _default_selinux_context(part_name, rel)
         escaped = _escape_fc_path(fc_path)
-        fc_lines.append(f"{escaped} {ctx}")
+        if escaped != fallback_pat:
+            fc_lines.append(f"{escaped} {ctx}")
 
     _write_lf(out_fs_config, fs_lines)
     _write_lf(out_file_contexts, fc_lines)
@@ -187,10 +201,11 @@ def sync(root_dir: Path, part_name: str, fs_config_path: Path, file_contexts_pat
     existing_fs = _parse_fs_config(fs_config_path)
     existing_fc = _parse_file_contexts(file_contexts_path)
 
+    fallback_pat, fallback_line = _fallback_fc_line(part_name)
     new_fs_lines: list[str] = []
-    new_fc_lines: list[str] = []
+    new_fc_lines: list[str] = [existing_fc.get(fallback_pat, fallback_line)]
     live_fs_keys: set[str] = set()
-    live_fc_keys: set[str] = set()
+    live_fc_keys: set[str] = {fallback_pat}
     added = 0
 
     for rel, full, is_dir, is_link in _walk_tree(root_dir):
@@ -202,21 +217,23 @@ def sync(root_dir: Path, part_name: str, fs_config_path: Path, file_contexts_pat
         live_fc_keys.add(escaped)
 
         if key in existing_fs:
-            new_fs_lines.append(existing_fs[key])
+            # Normalize any legacy 5-column symlink line down to 4 columns.
+            parts = existing_fs[key].split()
+            if len(parts) >= 5 and is_link:
+                new_fs_lines.append(" ".join(parts[:4]))
+            else:
+                new_fs_lines.append(existing_fs[key])
         else:
             uid, gid, mode_oct = _default_mode_uid_gid(rel, is_dir, is_link)
-            if is_link:
-                target = os.readlink(full)
-                new_fs_lines.append(f"{key} {uid} {gid} {mode_oct} {target}")
-            else:
-                new_fs_lines.append(f"{key} {uid} {gid} {mode_oct}")
+            new_fs_lines.append(f"{key} {uid} {gid} {mode_oct}")
             added += 1
 
-        if escaped in existing_fc:
-            new_fc_lines.append(existing_fc[escaped])
-        else:
-            ctx = _get_selinux_xattr(full) or _default_selinux_context(part_name, rel)
-            new_fc_lines.append(f"{escaped} {ctx}")
+        if escaped != fallback_pat:
+            if escaped in existing_fc:
+                new_fc_lines.append(existing_fc[escaped])
+            else:
+                ctx = _get_selinux_xattr(full) or _default_selinux_context(part_name, rel)
+                new_fc_lines.append(f"{escaped} {ctx}")
 
     pruned = len(set(existing_fs.keys()) - live_fs_keys)
     _write_lf(fs_config_path, new_fs_lines)

@@ -20,6 +20,21 @@ log() {
 # 1. Merge mi_ext into product and system so stock A71 fstab mounts cleanly.
 if [[ -d "${EXTRACTED_DIR}/mi_ext" ]]; then
   log "Merging mi_ext into product and system..."
+  ORIG_PROD_PROP="${REPO_ROOT}/work/meta/orig_product_build.prop"
+  ORIG_SYS_PROP="${REPO_ROOT}/work/meta/orig_system_build.prop"
+  SYS_BUILD_PROP="${EXTRACTED_DIR}/system/system/build.prop"
+  if [[ ! -f "${SYS_BUILD_PROP}" && -f "${EXTRACTED_DIR}/system/build.prop" ]]; then
+    SYS_BUILD_PROP="${EXTRACTED_DIR}/system/build.prop"
+  fi
+  rm -f "${ORIG_PROD_PROP}" "${ORIG_SYS_PROP}"
+
+  if [[ -f "${EXTRACTED_DIR}/product/etc/build.prop" ]]; then
+    sudo cp -af "${EXTRACTED_DIR}/product/etc/build.prop" "${ORIG_PROD_PROP}"
+  fi
+  if [[ -f "${SYS_BUILD_PROP}" ]]; then
+    sudo cp -af "${SYS_BUILD_PROP}" "${ORIG_SYS_PROP}"
+  fi
+
   if [[ -d "${EXTRACTED_DIR}/mi_ext/product" ]]; then
     sudo cp -af "${EXTRACTED_DIR}/mi_ext/product/." "${EXTRACTED_DIR}/product/"
   fi
@@ -30,6 +45,15 @@ if [[ -d "${EXTRACTED_DIR}/mi_ext" ]]; then
       sudo cp -af "${EXTRACTED_DIR}/mi_ext/system/." "${EXTRACTED_DIR}/system/"
     fi
   fi
+
+  # Restore original donor build.prop files before merging mi_ext props so cp -af never clobbers them.
+  if [[ -f "${ORIG_PROD_PROP}" ]]; then
+    sudo cp -af "${ORIG_PROD_PROP}" "${EXTRACTED_DIR}/product/etc/build.prop"
+  fi
+  if [[ -f "${ORIG_SYS_PROP}" ]]; then
+    sudo cp -af "${ORIG_SYS_PROP}" "${SYS_BUILD_PROP}"
+  fi
+
   for mi_prop in "${EXTRACTED_DIR}/mi_ext/etc/build.prop" "${EXTRACTED_DIR}/mi_ext/product/etc/build.prop"; do
     if [[ -f "${mi_prop}" && -f "${EXTRACTED_DIR}/product/etc/build.prop" ]]; then
       log "Merging ${mi_prop} into product/etc/build.prop"
@@ -39,6 +63,14 @@ if [[ -d "${EXTRACTED_DIR}/mi_ext" ]]; then
         "${EXTRACTED_DIR}/product/etc/build.prop"
     fi
   done
+  if [[ -f "${EXTRACTED_DIR}/mi_ext/system/build.prop" && -f "${SYS_BUILD_PROP}" ]]; then
+    log "Merging mi_ext/system/build.prop into ${SYS_BUILD_PROP}"
+    sudo python3 "${REPO_ROOT}/scripts/prop_patcher.py" merge \
+      "${SYS_BUILD_PROP}" \
+      "${EXTRACTED_DIR}/mi_ext/system/build.prop" \
+      "${SYS_BUILD_PROP}"
+  fi
+  rm -f "${ORIG_PROD_PROP}" "${ORIG_SYS_PROP}"
   sudo rm -rf "${EXTRACTED_DIR}/mi_ext"
 else
   log "No mi_ext directory present; skipping merge."

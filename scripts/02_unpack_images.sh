@@ -74,7 +74,17 @@ unpack_partition() {
   mkdir -p "${dest}"
 
   if [[ "${fstype}" == "erofs" ]]; then
-    sudo fsck.erofs --extract="${dest}" --force "${img}"
+    if ! sudo fsck.erofs --extract="${dest}" --overwrite "${img}"; then
+      log "fsck.erofs failed for ${part}; falling back to kernel erofs loop mount..."
+      sudo rm -rf "${dest}"
+      mkdir -p "${dest}"
+      MOUNT_TMP="$(mktemp -d)"
+      sudo mount -t erofs -o loop,ro "${img}" "${MOUNT_TMP}"
+      sudo cp -a "${MOUNT_TMP}/." "${dest}/"
+      sudo umount "${MOUNT_TMP}"
+      rmdir "${MOUNT_TMP}"
+      MOUNT_TMP=""
+    fi
   elif [[ "${fstype}" == "ext4" ]]; then
     MOUNT_TMP="$(mktemp -d)"
     sudo mount -o loop,ro "${img}" "${MOUNT_TMP}"

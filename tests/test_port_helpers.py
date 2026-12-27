@@ -136,9 +136,61 @@ class FsConfigSyncTests(unittest.TestCase):
             self.assertIn(r"/product/bin/new_tool u:object_r:system_bin_file:s0", fc_text)
 
             # Every emitted regex pattern in file_contexts must compile cleanly
-            for line in fc_text.splitlines():
+            fc_lines = fc_text.splitlines()
+            self.assertEqual(fc_lines[0], "/product(/.*)? u:object_r:system_file:s0")
+            self.assertEqual(fc_lines.count(fc_lines[0]), 1)
+            for line in fc_lines:
                 pattern = line.split(None, 1)[0]
                 re.compile(pattern)
+
+    def test_symlink_emits_four_column_fs_config_and_system_fallback(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+            root = t / "system"
+            (root / "bin").mkdir(parents=True)
+            target = root / "bin" / "toybox"
+            target.write_bytes(b"bin")
+            link = root / "bin" / "sh_link"
+            try:
+                link.symlink_to("toybox")
+                has_link = True
+            except OSError:
+                has_link = False
+
+            fs_cfg = t / "system_fs_config"
+            fc_cfg = t / "system_file_contexts"
+            fs_config_sync.snapshot(root, "system", fs_cfg, fc_cfg)
+
+            fc_lines = fc_cfg.read_text(encoding="utf-8").splitlines()
+            self.assertEqual(fc_lines[0], "/.* u:object_r:system_file:s0")
+            self.assertEqual(fc_lines.count(fc_lines[0]), 1)
+
+            if has_link:
+                fs_lines = fs_cfg.read_text(encoding="utf-8").splitlines()
+                link_lines = [ln for ln in fs_lines if ln.startswith("bin/sh_link ")]
+                self.assertEqual(len(link_lines), 1)
+                self.assertEqual(len(link_lines[0].split()), 4)
+                self.assertNotIn("toybox", link_lines[0])
+
+                # Also verify legacy 5-column lines are normalized to 4 columns during sync
+                fs_cfg.write_text(
+                    "\n".join(
+                        "bin/sh_link 0 0 0777 toybox" if ln.startswith("bin/sh_link ") else ln
+                        for ln in fs_lines
+                    )
+                    + "\n",
+                    encoding="utf-8",
+                )
+                fs_config_sync.sync(root, "system", fs_cfg, fc_cfg)
+                normalized = [
+                    ln
+                    for ln in fs_cfg.read_text(encoding="utf-8").splitlines()
+                    if ln.startswith("bin/sh_link ")
+                ]
+                self.assertEqual(normalized, ["bin/sh_link 0 0 0777"])
+                fc_after = fc_cfg.read_text(encoding="utf-8").splitlines()
+                self.assertEqual(fc_after[0], "/.* u:object_r:system_file:s0")
+                self.assertEqual(fc_after.count(fc_after[0]), 1)
 
 
 class SelinuxVintfPatcherTests(unittest.TestCase):

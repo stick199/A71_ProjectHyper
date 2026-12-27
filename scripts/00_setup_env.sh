@@ -3,7 +3,9 @@ set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 TOOLS_BIN="${REPO_ROOT}/tools/bin"
-mkdir -p "${TOOLS_BIN}" "${REPO_ROOT}/work" "${REPO_ROOT}/out"
+TOOLS_LIBEXEC="${REPO_ROOT}/tools/libexec"
+TOOLS_LIB64="${REPO_ROOT}/tools/lib64"
+mkdir -p "${TOOLS_BIN}" "${TOOLS_LIBEXEC}" "${TOOLS_LIB64}" "${REPO_ROOT}/work" "${REPO_ROOT}/out"
 
 SELINUX_PERMISSIVE="${SELINUX_PERMISSIVE:-false}"
 
@@ -49,24 +51,66 @@ curl -fsSL "https://android.googlesource.com/platform/external/avb/+/refs/heads/
   | base64 --decode > "${TOOLS_BIN}/avbtool"
 chmod +x "${TOOLS_BIN}/avbtool"
 
-log "Downloading AOSP 15 prebuilt partition tools..."
+log "Downloading AOSP 15 prebuilt partition tools (lpmake, lpunpack, lpdump)..."
 TMP_PART="${REPO_ROOT}/work/aosp15_partition_tools"
 rm -rf "${TMP_PART}"
 git clone --depth=1 https://github.com/Rprop/aosp15_partition_tools.git "${TMP_PART}"
-for tool in lpmake lpunpack lpdump e2fsdroid mke2fs; do
-  SRC_TOOL="$(find "${TMP_PART}" -type f -name "${tool}" | head -n 1 || true)"
+for tool in lpmake lpunpack; do
+  SRC_TOOL="$(find "${TMP_PART}/linux_glibc_x86_64" -type f -name "${tool}" | head -n 1 || true)"
   if [[ -n "${SRC_TOOL}" ]]; then
     cp -f "${SRC_TOOL}" "${TOOLS_BIN}/${tool}"
     chmod +x "${TOOLS_BIN}/${tool}"
   else
-    log "WARNING: ${tool} not found in aosp15_partition_tools"
+    echo "ERROR: ${tool} not found in aosp15_partition_tools" >&2
+    exit 1
   fi
 done
-# Fallback to system mke2fs if prebuilt repo omits it
-if [[ ! -x "${TOOLS_BIN}/mke2fs" ]] && command -v mke2fs >/dev/null 2>&1; then
-  ln -sf "$(command -v mke2fs)" "${TOOLS_BIN}/mke2fs"
+LPDUMPS_TOOL="$(find "${TMP_PART}/linux_glibc_x86_64" -type f -name "lpdumps" | head -n 1 || true)"
+if [[ -n "${LPDUMPS_TOOL}" ]]; then
+  cp -f "${LPDUMPS_TOOL}" "${TOOLS_BIN}/lpdump"
+  chmod +x "${TOOLS_BIN}/lpdump"
 fi
 rm -rf "${TMP_PART}"
+
+log "Downloading e2fsdroid + lib64 from toraidl/HyperOS-Port-Python..."
+TMP_HYP="${REPO_ROOT}/work/hyp_tools"
+rm -rf "${TMP_HYP}"
+git clone --depth=1 --filter=blob:none --sparse https://github.com/toraidl/HyperOS-Port-Python.git "${TMP_HYP}"
+(
+  cd "${TMP_HYP}"
+  git sparse-checkout set bin/linux/x86_64
+)
+E2FS_SRC="${TMP_HYP}/bin/linux/x86_64/e2fsdroid"
+LIB64_SRC="${TMP_HYP}/bin/linux/x86_64/lib64"
+if [[ ! -f "${E2FS_SRC}" ]]; then
+  echo "ERROR: e2fsdroid not found in toraidl/HyperOS-Port-Python" >&2
+  exit 1
+fi
+cp -f "${E2FS_SRC}" "${TOOLS_LIBEXEC}/e2fsdroid"
+chmod +x "${TOOLS_LIBEXEC}/e2fsdroid"
+if [[ -d "${LIB64_SRC}" ]]; then
+  rm -rf "${TOOLS_LIBEXEC}/lib64" "${TOOLS_LIB64}"
+  cp -a "${LIB64_SRC}" "${TOOLS_LIBEXEC}/lib64"
+  cp -a "${LIB64_SRC}" "${TOOLS_LIB64}"
+fi
+rm -rf "${TMP_HYP}"
+
+# Wrapper ensures sudo retains LD_LIBRARY_PATH when invoking e2fsdroid.
+cat > "${TOOLS_BIN}/e2fsdroid" <<'EOF'
+#!/usr/bin/env bash
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+export LD_LIBRARY_PATH="${SCRIPT_DIR}/../libexec/lib64:${SCRIPT_DIR}/../lib64:${LD_LIBRARY_PATH:-}"
+exec "${SCRIPT_DIR}/../libexec/e2fsdroid" "$@"
+EOF
+chmod +x "${TOOLS_BIN}/e2fsdroid"
+
+# Use Ubuntu's native e2fsprogs mke2fs cleanly.
+if command -v mke2fs >/dev/null 2>&1; then
+  ln -sf "$(command -v mke2fs)" "${TOOLS_BIN}/mke2fs"
+else
+  echo "ERROR: System mke2fs not found" >&2
+  exit 1
+fi
 
 log "Downloading latest payload-dumper-go..."
 PDG_URL="$(curl -fsSL "https://api.github.com/repos/ssut/payload-dumper-go/releases/latest" \
@@ -105,7 +149,26 @@ if [[ "${SELINUX_PERMISSIVE}" == "true" ]]; then
   rm -rf "${MAGISK_TMP}"
 fi
 
-log "Verifying required binaries..."
+smoke_check_pattern() {
+  local label="$1"
+  local pattern="$2"
+  shift 2
+  local output
+  output="$("$@" 2>&1 || true)"
+  if echo "${output}" | grep -qiE "error while loading shared libraries|cannot open shared object|exec format error|no such file or directory"; then
+    echo "ERROR: Smoke test failed for ${label}: loader/runtime error" >&2
+    echo "${output}" | head -n 15 >&2
+    exit 1
+  fi
+  if ! echo "${output}" | grep -qiE "${pattern}"; then
+    echo "ERROR: Smoke test failed for ${label}: expected output matching /${pattern}/i" >&2
+    echo "${output}" | head -n 15 >&2
+    exit 1
+  fi
+  log "Smoke test OK: ${label}"
+}
+
+log "Verifying required binaries and running smoke tests..."
 REQUIRED_TOOLS=(lpmake lpunpack e2fsdroid mke2fs avbtool payload-dumper-go)
 if [[ "${SELINUX_PERMISSIVE}" == "true" ]]; then
   REQUIRED_TOOLS+=(magiskboot)
@@ -116,12 +179,23 @@ for tool in "${REQUIRED_TOOLS[@]}"; do
     exit 1
   fi
 done
-for sys_tool in simg2img brotli fsck.erofs mkfs.erofs aria2c python3 unzip zip e2fsck; do
+for sys_tool in simg2img brotli fsck.erofs mkfs.erofs aria2c python3 unzip zip e2fsck zstd; do
   if ! command -v "${sys_tool}" >/dev/null 2>&1; then
     echo "ERROR: Required system command not found: ${sys_tool}" >&2
     exit 1
   fi
 done
+
+smoke_check_pattern "lpmake" "usage|metadata-size|version" "${TOOLS_BIN}/lpmake" --help
+smoke_check_pattern "lpunpack" "usage|lpunpack" "${TOOLS_BIN}/lpunpack" --help
+smoke_check_pattern "e2fsdroid" "usage|e2fsdroid" "${TOOLS_BIN}/e2fsdroid" -h
+smoke_check_pattern "avbtool" "usage|make_vbmeta_image" "${TOOLS_BIN}/avbtool" --help
+smoke_check_pattern "payload-dumper-go" "usage|partitions" "${TOOLS_BIN}/payload-dumper-go" -h
+smoke_check_pattern "fsck.erofs" "usage|extract" fsck.erofs --help
+smoke_check_pattern "mkfs.erofs" "usage|mkfs\.erofs" mkfs.erofs --help
+if [[ "${SELINUX_PERMISSIVE}" == "true" ]]; then
+  smoke_check_pattern "magiskboot" "usage|unpack|magiskboot" "${TOOLS_BIN}/magiskboot"
+fi
 
 if [[ -n "${GITHUB_PATH:-}" ]]; then
   echo "${TOOLS_BIN}" >> "${GITHUB_PATH}"
