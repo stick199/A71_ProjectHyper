@@ -221,7 +221,7 @@ cp -a "${REPO_ROOT}/flasher/META-INF" "${PKG_DIR}/META-INF"
 chmod 755 "${PKG_DIR}/META-INF/com/google/android/update-binary"
 
 EDITION_SUFFIX=""
-if [[ -n "${CUSTOM_KERNEL_URL}" ]]; then
+if [[ "${FS_TYPE}" == "erofs" && -n "${CUSTOM_KERNEL_URL}" ]]; then
   EDITION_SUFFIX="-liteplus"
 fi
 ZIP_NAME="HyperOS3-${DEVICE_CODENAME}-${BUILD_DATE}-${FS_TYPE}-${PROFILE_TAG}${EDITION_SUFFIX}.zip"
