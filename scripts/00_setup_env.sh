@@ -279,6 +279,32 @@ chmod 755 "${SMOKE_DIR}/src/bin/hello"
 ln -s hello "${SMOKE_DIR}/src/bin/hello_link"
 echo "ro.smoke=1" > "${SMOKE_DIR}/src/etc/test.prop"
 
+patch_smoke_cap_and_ctx() {
+  local s_fs="$1"
+  local s_fc="$2"
+  python3 - "${s_fs}" "${s_fc}" <<'PY'
+import sys
+from pathlib import Path
+
+fs_path, fc_path = Path(sys.argv[1]), Path(sys.argv[2])
+fs_lines = fs_path.read_text(encoding="utf-8").splitlines()
+fs_out = [
+    f"{ln} capabilities=0xc0" if ln.split(" ", 1)[0].endswith("bin/hello") else ln
+    for ln in fs_lines
+]
+fs_path.write_bytes(("\n".join(fs_out) + "\n").encode("utf-8"))
+
+fc_lines = fc_path.read_text(encoding="utf-8").splitlines()
+fc_out = [
+    f"{ln.rsplit(None, 1)[0]} u:object_r:init_exec:s0"
+    if ln.split(None, 1)[0].endswith("/bin/hello")
+    else ln
+    for ln in fc_lines
+]
+fc_path.write_bytes(("\n".join(fc_out) + "\n").encode("utf-8"))
+PY
+}
+
 run_ext4_smoke() {
   local part_name="$1"
   local mount_point="$2"
@@ -287,6 +313,7 @@ run_ext4_smoke() {
   local s_img="${SMOKE_DIR}/${part_name}.img"
 
   python3 "${REPO_ROOT}/scripts/fs_config_sync.py" snapshot "${SMOKE_DIR}/src" "${part_name}" "${s_fs}" "${s_fc}"
+  patch_smoke_cap_and_ctx "${s_fs}" "${s_fc}"
   "${TOOLS_BIN}/mke2fs" -O ^has_journal -L "${part_name}" -I 256 -N 256 -m 0 -t ext4 -b 4096 -q "${s_img}" 1024
   sudo "${TOOLS_BIN}/e2fsdroid" -e -T 1640995200 -S "${s_fc}" -C "${s_fs}" -a "${mount_point}" -f "${SMOKE_DIR}/src" "${s_img}"
   sudo chown "$(id -u):$(id -g)" "${s_img}"
@@ -297,7 +324,7 @@ run_ext4_smoke() {
     exit "${smoke_rc}"
   fi
   resize2fs -f -M "${s_img}" >/dev/null
-  log "Smoke test OK: ext4 repack (${part_name}, mount=${mount_point})"
+  log "Smoke test OK: ext4 repack (${part_name}, mount=${mount_point}, capabilities=0xc0)"
 }
 
 run_ext4_smoke "test" "/test"
@@ -310,18 +337,33 @@ run_erofs_smoke() {
   local s_fc="${SMOKE_DIR}/${part_name}_erofs_file_contexts"
   local s_img="${SMOKE_DIR}/${part_name}_erofs.img"
   local s_out="${SMOKE_DIR}/${part_name}_erofs_extract"
+  local s_mnt="${SMOKE_DIR}/${part_name}_erofs_mnt"
 
   python3 "${REPO_ROOT}/scripts/fs_config_sync.py" snapshot "${SMOKE_DIR}/src" "${part_name}" "${s_fs}" "${s_fc}"
+  patch_smoke_cap_and_ctx "${s_fs}" "${s_fc}"
   sudo "${TOOLS_BIN}/mkfs.erofs" -zlz4hc,9 -T 1640995200 \
     --mount-point="${mount_point}" \
     --fs-config-file="${s_fs}" \
     --file-contexts="${s_fc}" \
     "${s_img}" "${SMOKE_DIR}/src"
   sudo chown "$(id -u):$(id -g)" "${s_img}"
+  if ! strings "${s_img}" | grep -q "u:object_r:init_exec:s0"; then
+    echo "ERROR: Smoke test (${part_name}) mkfs.erofs did not embed u:object_r:init_exec:s0 xattr" >&2
+    exit 1
+  fi
+  sudo modprobe erofs 2>/dev/null || true
+  mkdir -p "${s_mnt}"
+  if sudo mount -t erofs -o loop,ro "${s_img}" "${s_mnt}" 2>/dev/null; then
+    log "Smoke test info: kernel erofs loop mount AVAILABLE (${part_name})"
+    sudo umount "${s_mnt}"
+  else
+    log "Smoke test info: kernel erofs loop mount unavailable (${part_name}); fsck.erofs fallback will be used"
+  fi
+  rmdir "${s_mnt}" 2>/dev/null || true
   mkdir -p "${s_out}"
   fsck.erofs --extract="${s_out}" --overwrite "${s_img}"
   test -f "${s_out}/etc/test.prop"
-  log "Smoke test OK: erofs repack+extract (${part_name}, mount=${mount_point})"
+  log "Smoke test OK: erofs repack+extract (${part_name}, mount=${mount_point}, capabilities=0xc0, init_exec embedded)"
 }
 
 if [[ "${FS_TYPE}" == "erofs" ]]; then

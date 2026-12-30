@@ -11,8 +11,17 @@ import argparse
 import os
 import re
 import stat
+import struct
 import sys
 from pathlib import Path
+
+_INVALID_SELINUX_CONTEXTS = {
+    "u:object_r:system_bin_file:s0",
+    "u:object_r:mi_ext_file:s0",
+}
+
+_FC_TYPE_FLAGS = {"--", "-d", "-l", "-c", "-b", "-s", "-p"}
+_LITERAL_FC_PATTERN_RE = re.compile(r"^(?:[A-Za-z0-9_/-]|\\\.)+$")
 
 
 def _escape_fc_path(mount_path: str) -> str:
@@ -57,15 +66,108 @@ def _default_selinux_context(part_name: str, rel_posix: str) -> str:
     """Choose a valid default SELinux label based on partition and path."""
     parts = rel_posix.split("/") if rel_posix else []
     if part_name in ("vendor", "odm"):
-        if "bin" in parts:
-            return "u:object_r:vendor_file:s0"
         return "u:object_r:vendor_file:s0"
-    if "bin" in parts or "xbin" in parts:
-        return "u:object_r:system_bin_file:s0"
-    if "lib" in parts or "lib64" in parts:
-        if rel_posix.endswith(".so"):
-            return "u:object_r:system_lib_file:s0"
+    if ("lib" in parts or "lib64" in parts) and rel_posix.endswith(".so"):
+        return "u:object_r:system_lib_file:s0"
     return "u:object_r:system_file:s0"
+
+
+def _sanitize_selinux_context(ctx: str | None, part_name: str, rel_posix: str) -> str | None:
+    """Reject missing or invalid/donor-only SELinux contexts so callers fall back safely."""
+    del part_name, rel_posix
+    if not ctx:
+        return None
+    cleaned = ctx.strip()
+    if not cleaned or cleaned in _INVALID_SELINUX_CONTEXTS or ":mi_ext_file:" in cleaned:
+        return None
+    return cleaned
+
+
+def parse_vfs_capability_xattr(raw: bytes) -> int | None:
+    """Parse Linux security.capability xattr (v1/v2/v3 little-endian) into a bitmask."""
+    if len(raw) < 12:
+        return None
+    magic_etc = struct.unpack_from("<I", raw, 0)[0]
+    version = (magic_etc >> 24) & 0xFF
+    if version == 1:
+        _, perm0, _ = struct.unpack_from("<3I", raw, 0)
+        caps = perm0
+    elif version in (2, 3):
+        if len(raw) < 20:
+            return None
+        _, perm0, _, perm1, _ = struct.unpack_from("<5I", raw, 0)
+        caps = perm0 | (perm1 << 32)
+    else:
+        return None
+    return caps if caps > 0 else None
+
+
+def _get_fs_capabilities(path: Path) -> int | None:
+    """Read security.capability xattr if supported by host OS/filesystem."""
+    if not hasattr(os, "getxattr"):
+        return None
+    try:
+        raw = os.getxattr(path, "security.capability", follow_symlinks=False)
+    except OSError:
+        return None
+    return parse_vfs_capability_xattr(raw)
+
+
+class FileContextsMatcher:
+    """Android libselinux-compatible file_contexts matcher (last-match-wins)."""
+
+    def __init__(
+        self,
+        exact_rules: dict[tuple[str, str | None], tuple[int, str]],
+        regex_rules: list[tuple[int, str | None, re.Pattern[str], str]],
+    ) -> None:
+        self._exact_rules = exact_rules
+        self._regex_rules = regex_rules
+
+    @classmethod
+    def from_file(cls, path: Path) -> "FileContextsMatcher":
+        exact_rules: dict[tuple[str, str | None], tuple[int, str]] = {}
+        regex_rules: list[tuple[int, str | None, re.Pattern[str], str]] = []
+        idx = 0
+        for raw_line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+            line = raw_line.strip()
+            if not line or line.startswith("#"):
+                continue
+            parts = line.split()
+            if len(parts) == 2:
+                pat, ftype, ctx = parts[0], None, parts[1]
+            elif len(parts) >= 3 and parts[1] in _FC_TYPE_FLAGS:
+                pat, ftype, ctx = parts[0], parts[1], parts[2]
+            else:
+                continue
+            if ctx == "<<none>>" or ctx in _INVALID_SELINUX_CONTEXTS or ":mi_ext_file:" in ctx:
+                continue
+            if _LITERAL_FC_PATTERN_RE.fullmatch(pat):
+                literal = pat.replace(r"\.", ".")
+                exact_rules[(literal, ftype)] = (idx, ctx)
+            else:
+                try:
+                    compiled = re.compile(f"^(?:{pat})$")
+                except re.error:
+                    continue
+                regex_rules.append((idx, ftype, compiled, ctx))
+            idx += 1
+        return cls(exact_rules, regex_rules)
+
+    def lookup(self, mount_path: str, is_dir: bool, is_link: bool) -> str | None:
+        ftype = "-d" if is_dir else ("-l" if is_link else "--")
+        best_idx = -1
+        best_ctx: str | None = None
+        for cand_type in (ftype, None):
+            hit = self._exact_rules.get((mount_path, cand_type))
+            if hit is not None and hit[0] > best_idx:
+                best_idx, best_ctx = hit
+        for idx, rf, compiled, ctx in reversed(self._regex_rules):
+            if idx <= best_idx:
+                break
+            if (rf is None or rf == ftype) and compiled.fullmatch(mount_path):
+                return ctx
+        return best_ctx
 
 
 def _get_selinux_xattr(path: Path) -> str | None:
@@ -128,10 +230,22 @@ def _special_fs_config_entries(part_name: str) -> list[tuple[str, str]]:
     return entries
 
 
-def snapshot(root_dir: Path, part_name: str, out_fs_config: Path, out_file_contexts: Path) -> int:
+def snapshot(
+    root_dir: Path,
+    part_name: str,
+    out_fs_config: Path,
+    out_file_contexts: Path,
+    fallback_fc: Path | None = None,
+) -> int:
     """Walk root_dir and emit fs_config and file_contexts files."""
     if not root_dir.is_dir():
         raise FileNotFoundError(f"Partition directory does not exist: {root_dir}")
+
+    matcher = (
+        FileContextsMatcher.from_file(fallback_fc)
+        if fallback_fc is not None and fallback_fc.is_file()
+        else None
+    )
 
     fallback_pat, fallback_line = _fallback_fc_line(part_name)
     fs_lines: list[str] = []
@@ -161,13 +275,22 @@ def snapshot(root_dir: Path, part_name: str, out_fs_config: Path, out_file_conte
         if not is_root and (uid >= 1000 and uid not in (1000, 1001, 1002, 2000) or os.name == "nt"):
             uid, gid, mode_oct = _default_mode_uid_gid(rel, is_dir, is_link)
 
-        # e2fsdroid canned_fs_config expects 4 columns (path uid gid mode);
-        # column 5 is parsed as capabilities, NOT a symlink target.
+        # e2fsdroid/mkfs.erofs canned_fs_config expects 4 columns (path uid gid mode),
+        # with optional capabilities=0x... as column 5 for non-symlinks.
         if key not in emitted_fs_keys:
-            fs_lines.append(f"{key} {uid} {gid} {mode_oct}")
+            line = f"{key} {uid} {gid} {mode_oct}"
+            if not is_link:
+                caps = _get_fs_capabilities(full)
+                if caps:
+                    line += f" capabilities=0x{caps:x}"
+            fs_lines.append(line)
             emitted_fs_keys.add(key)
 
-        ctx = _get_selinux_xattr(full) or _default_selinux_context(part_name, rel)
+        ctx = _sanitize_selinux_context(_get_selinux_xattr(full), part_name, rel)
+        if ctx is None and matcher is not None:
+            ctx = matcher.lookup(fc_path, is_dir, is_link)
+        if ctx is None:
+            ctx = _default_selinux_context(part_name, rel)
         escaped = _escape_fc_path(fc_path)
         if escaped != fallback_pat:
             fc_lines.append(f"{escaped} {ctx}")
@@ -247,15 +370,28 @@ def sync(root_dir: Path, part_name: str, fs_config_path: Path, file_contexts_pat
                     new_fs_lines.append(existing_fs[key])
             else:
                 uid, gid, mode_oct = _default_mode_uid_gid(rel, is_dir, is_link)
-                new_fs_lines.append(f"{key} {uid} {gid} {mode_oct}")
+                line = f"{key} {uid} {gid} {mode_oct}"
+                if not is_link:
+                    caps = _get_fs_capabilities(full)
+                    if caps:
+                        line += f" capabilities=0x{caps:x}"
+                new_fs_lines.append(line)
                 added += 1
             emitted_fs_keys.add(key)
 
         if escaped != fallback_pat:
             if escaped in existing_fc:
-                new_fc_lines.append(existing_fc[escaped])
+                fc_entry = existing_fc[escaped]
+                fc_parts = fc_entry.rsplit(None, 1)
+                ctx_val = fc_parts[1] if len(fc_parts) == 2 else ""
+                if _sanitize_selinux_context(ctx_val, part_name, rel) is None:
+                    new_fc_lines.append(f"{fc_parts[0]} {_default_selinux_context(part_name, rel)}")
+                else:
+                    new_fc_lines.append(fc_entry)
             else:
-                ctx = _get_selinux_xattr(full) or _default_selinux_context(part_name, rel)
+                ctx = _sanitize_selinux_context(_get_selinux_xattr(full), part_name, rel)
+                if ctx is None:
+                    ctx = _default_selinux_context(part_name, rel)
                 new_fc_lines.append(f"{escaped} {ctx}")
 
     pruned = len(set(existing_fs.keys()) - live_fs_keys)
@@ -273,6 +409,7 @@ def main(argv: list[str] | None = None) -> int:
     p_snap.add_argument("part_name")
     p_snap.add_argument("out_fs_config", type=Path)
     p_snap.add_argument("out_file_contexts", type=Path)
+    p_snap.add_argument("--fallback-fc", type=Path, default=None, help="Donor *_file_contexts fallback matcher")
 
     p_sync = sub.add_parser("sync", help="Reconcile fs_config and file_contexts after edits")
     p_sync.add_argument("root_dir", type=Path)
@@ -283,7 +420,13 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     if args.command == "snapshot":
-        count = snapshot(args.root_dir, args.part_name, args.out_fs_config, args.out_file_contexts)
+        count = snapshot(
+            args.root_dir,
+            args.part_name,
+            args.out_fs_config,
+            args.out_file_contexts,
+            fallback_fc=args.fallback_fc,
+        )
         print(f"Snapshotted {count} entries for {args.part_name}")
     elif args.command == "sync":
         added, pruned = sync(args.root_dir, args.part_name, args.fs_config, args.file_contexts)

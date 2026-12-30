@@ -58,6 +58,51 @@ desparse_if_needed() {
   fi
 }
 
+resolve_donor_fc() {
+  local part="$1"
+  local root_dir="$2"
+  local cand=""
+  case "${part}" in
+    system)
+      for cand in \
+        "${root_dir}/system/etc/selinux/plat_file_contexts" \
+        "${root_dir}/etc/selinux/plat_file_contexts"; do
+        [[ -f "${cand}" ]] && { echo "${cand}"; return 0; }
+      done
+      ;;
+    system_ext)
+      cand="${root_dir}/etc/selinux/system_ext_file_contexts"
+      [[ -f "${cand}" ]] && { echo "${cand}"; return 0; }
+      ;;
+    product)
+      cand="${root_dir}/etc/selinux/product_file_contexts"
+      [[ -f "${cand}" ]] && { echo "${cand}"; return 0; }
+      ;;
+    vendor)
+      cand="${root_dir}/etc/selinux/vendor_file_contexts"
+      [[ -f "${cand}" ]] && { echo "${cand}"; return 0; }
+      ;;
+  esac
+  return 0
+}
+
+snapshot_with_fallback() {
+  local root_dir="$1"
+  local part="$2"
+  local fs_cfg="$3"
+  local fc_cfg="$4"
+  local donor_fc
+  donor_fc="$(resolve_donor_fc "${part}" "${root_dir}")"
+  if [[ -n "${donor_fc}" ]]; then
+    log "Snapshotting ${part} metadata with fallback ${donor_fc#"${root_dir}/"}"
+    sudo python3 "${REPO_ROOT}/scripts/fs_config_sync.py" snapshot \
+      "${root_dir}" "${part}" "${fs_cfg}" "${fc_cfg}" --fallback-fc "${donor_fc}"
+  else
+    sudo python3 "${REPO_ROOT}/scripts/fs_config_sync.py" snapshot \
+      "${root_dir}" "${part}" "${fs_cfg}" "${fc_cfg}"
+  fi
+}
+
 unpack_partition() {
   local part="$1"
   local img="$2"
@@ -74,20 +119,26 @@ unpack_partition() {
   mkdir -p "${dest}"
 
   if [[ "${fstype}" == "erofs" ]]; then
-    if ! sudo fsck.erofs --extract="${dest}" --overwrite "${img}"; then
-      log "fsck.erofs failed for ${part}; falling back to kernel erofs loop mount..."
-      sudo rm -rf "${dest}"
-      mkdir -p "${dest}"
-      MOUNT_TMP="$(mktemp -d)"
-      sudo mount -t erofs -o loop,ro "${img}" "${MOUNT_TMP}"
+    sudo modprobe erofs 2>/dev/null || true
+    MOUNT_TMP="$(mktemp -d)"
+    if sudo mount -t erofs -o loop,ro "${img}" "${MOUNT_TMP}" 2>/dev/null; then
+      log "Mounted donor ${part} via kernel erofs (preserving native xattrs/capabilities)"
+      snapshot_with_fallback "${MOUNT_TMP}" "${part}" "${fs_cfg}" "${fc_cfg}"
       sudo cp -a "${MOUNT_TMP}/." "${dest}/"
       sudo umount "${MOUNT_TMP}"
       rmdir "${MOUNT_TMP}"
       MOUNT_TMP=""
+    else
+      rmdir "${MOUNT_TMP}" 2>/dev/null || true
+      MOUNT_TMP=""
+      log "WARNING: kernel erofs mount unavailable for ${part}; falling back to fsck.erofs + donor file_contexts"
+      sudo fsck.erofs --extract="${dest}" --overwrite "${img}"
+      snapshot_with_fallback "${dest}" "${part}" "${fs_cfg}" "${fc_cfg}"
     fi
   elif [[ "${fstype}" == "ext4" ]]; then
     MOUNT_TMP="$(mktemp -d)"
     sudo mount -o loop,ro "${img}" "${MOUNT_TMP}"
+    snapshot_with_fallback "${MOUNT_TMP}" "${part}" "${fs_cfg}" "${fc_cfg}"
     sudo cp -a "${MOUNT_TMP}/." "${dest}/"
     sudo umount "${MOUNT_TMP}"
     rmdir "${MOUNT_TMP}"
@@ -97,8 +148,6 @@ unpack_partition() {
     exit 1
   fi
 
-  sudo python3 "${REPO_ROOT}/scripts/fs_config_sync.py" snapshot \
-    "${dest}" "${part}" "${fs_cfg}" "${fc_cfg}"
   sudo rm -f "${img}"
 }
 
@@ -113,17 +162,17 @@ done
 
 FS_TYPE="${FS_TYPE:-${DEFAULT_FS_TYPE}}"
 
-# Base odm stays unmodified; vendor is unpacked only when FS_TYPE=erofs so fstab can be patched.
+# Base odm stays unmodified; always unpack vendor so vendor_sepolicy.cil (and fstab for EROFS) can be patched.
 for bpart in ${BASE_LOGICAL_PARTITIONS}; do
   bimg="${BASE_DIR}/${bpart}.img"
   if [[ -f "${bimg}" ]]; then
     desparse_if_needed "${bimg}"
     bfstype="$(detect_fs "${bimg}")"
-    if [[ "${bpart}" == "vendor" && "${FS_TYPE}" == "erofs" ]]; then
+    if [[ "${bpart}" == "vendor" ]]; then
       dest="${EXTRACTED_DIR}/vendor"
       fs_cfg="${META_DIR}/vendor_fs_config"
       fc_cfg="${META_DIR}/vendor_file_contexts"
-      log "Unpacking base vendor (detected: ${bfstype}) for EROFS fstab patching -> ${dest}"
+      log "Unpacking base vendor (detected: ${bfstype}) for SELinux/fstab patching -> ${dest}"
       sudo rm -rf "${dest}"
       mkdir -p "${dest}"
       if [[ "${bfstype}" != "ext4" ]]; then
@@ -132,17 +181,46 @@ for bpart in ${BASE_LOGICAL_PARTITIONS}; do
       fi
       MOUNT_TMP="$(mktemp -d)"
       sudo mount -o loop,ro "${bimg}" "${MOUNT_TMP}"
+      snapshot_with_fallback "${MOUNT_TMP}" "vendor" "${fs_cfg}" "${fc_cfg}"
       sudo cp -a "${MOUNT_TMP}/." "${dest}/"
       sudo umount "${MOUNT_TMP}"
       rmdir "${MOUNT_TMP}"
       MOUNT_TMP=""
-      sudo python3 "${REPO_ROOT}/scripts/fs_config_sync.py" snapshot \
-        "${dest}" "vendor" "${fs_cfg}" "${fc_cfg}"
     else
       log "Base ${bpart}.img kept raw (fs=${bfstype}, size=$(stat -c%s "${bimg}") bytes)"
     fi
   fi
 done
+
+log "Verifying unpacked SELinux file_contexts integrity..."
+python3 - "${META_DIR}" <<'PY'
+import re
+import sys
+from pathlib import Path
+
+meta_dir = Path(sys.argv[1])
+errors: list[str] = []
+
+for fc_path in sorted(meta_dir.glob("*_file_contexts")):
+    text = fc_path.read_text(encoding="utf-8", errors="replace")
+    types = set(re.findall(r"\bu:object_r:([A-Za-z0-9_]+):", text))
+    print(f"[02_unpack_images] {fc_path.name}: {len(types)} distinct SELinux types")
+    if "system_bin_file" in types:
+        errors.append(f"{fc_path.name} contains invalid label system_bin_file")
+    if fc_path.name in ("system_file_contexts", "product_file_contexts") and "mi_ext_file" in types:
+        errors.append(f"{fc_path.name} contains invalid label mi_ext_file")
+    if fc_path.name == "system_file_contexts":
+        if "/system/bin/init u:object_r:init_exec:s0" not in text.splitlines():
+            errors.append("system_file_contexts missing '/system/bin/init u:object_r:init_exec:s0'")
+        if len(types) < 20:
+            errors.append(f"system_file_contexts has only {len(types)} distinct types (expected >= 20)")
+
+if errors:
+    for err in errors:
+        print(f"ERROR: {err}", file=sys.stderr)
+    sys.exit(1)
+print("[02_unpack_images] SELinux file_contexts verification PASSED.")
+PY
 
 if [[ -d "${EXTRACTED_DIR}/vendor/etc" ]]; then
   log "Inspecting unpacked base vendor fstab entries:"

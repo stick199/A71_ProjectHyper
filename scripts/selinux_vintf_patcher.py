@@ -131,6 +131,92 @@ def strip_selinux_dir(selinux_dir: Path, patterns_file: Path) -> tuple[int, int]
     return files_touched, total_removed
 
 
+def _strip_standalone_token(block: str, token: str) -> tuple[str, bool]:
+    """Remove standalone permission token from a CIL block while collapsing spaces."""
+    pat = re.compile(rf"(?<![A-Za-z0-9_]){re.escape(token)}(?![A-Za-z0-9_])")
+    if not pat.search(block):
+        return block, False
+    updated = pat.sub("", block)
+    updated = re.sub(r"[ \t]{2,}", " ", updated)
+    updated = re.sub(r"\(\s+", "(", updated)
+    updated = re.sub(r"\s+\)", ")", updated)
+    return updated, True
+
+
+def patch_vendor_cil(cil_path: Path, vers: str | None = None, permissive: bool = False) -> dict[str, int]:
+    """Patch LineageOS vendor_sepolicy.cil for HyperOS 3 secilc compatibility."""
+    text = cil_path.read_text(encoding="utf-8", errors="replace").replace("\r\n", "\n")
+    if not vers:
+        m = re.search(r"\b(?:kernel|init)_(\d{6})\b", text)
+        vers = m.group(1) if m else "202504"
+
+    blocks = _split_cil_top_level(text)
+    kept: list[str] = []
+    stats = {
+        "dropped_nlmsg": 0,
+        "trimmed_nlmsg": 0,
+        "dropped_qti": 0,
+        "trimmed_firmware_load": 0,
+        "dropped_firmware_load": 0,
+        "added_permissive": 0,
+    }
+    qti_re = re.compile(r"^\(dontaudit\s+vendor-qti-testscripts\b")
+
+    for block in blocks:
+        stripped = block.lstrip()
+        if not stripped.startswith("("):
+            kept.append(block)
+            continue
+        if "(nlmsg " in block:
+            stats["dropped_nlmsg"] += 1
+            continue
+        if qti_re.match(stripped):
+            stats["dropped_qti"] += 1
+            continue
+
+        updated = block
+        updated, changed_nlmsg = _strip_standalone_token(updated, "nlmsg")
+        if changed_nlmsg:
+            if re.search(r"\(\s*\)", updated):
+                stats["dropped_nlmsg"] += 1
+                continue
+            stats["trimmed_nlmsg"] += 1
+
+        if stripped.startswith("(dontaudit "):
+            updated, changed_fw = _strip_standalone_token(updated, "firmware_load")
+            if changed_fw:
+                if re.search(r"\(\s*\)", updated):
+                    stats["dropped_firmware_load"] += 1
+                    continue
+                stats["trimmed_firmware_load"] += 1
+
+        kept.append(updated)
+
+    out = "".join(kept).replace("\r\n", "\n")
+    if permissive:
+        existing_lines = {ln.strip() for ln in out.splitlines()}
+        perm_rules = [
+            f"(allow init_{vers} kernel_{vers} (security (setenforce)))",
+            f"(allow init_{vers} selinuxfs_{vers} (dir (getattr search open read)))",
+            f"(allow init_{vers} selinuxfs_{vers} (file (getattr open read write)))",
+        ]
+        to_add = [r for r in perm_rules if r not in existing_lines]
+        if to_add:
+            if out and not out.endswith("\n"):
+                out += "\n"
+            out += "\n".join(to_add) + "\n"
+            stats["added_permissive"] = len(to_add)
+
+    if out.count("(") != out.count(")"):
+        raise ValueError(
+            f"Unbalanced parentheses in patched CIL {cil_path}: "
+            f"'('={out.count('(')} ')'={out.count(')')}"
+        )
+
+    cil_path.write_bytes(out.encode("utf-8"))
+    return stats
+
+
 def patch_init_dir(init_dir: Path) -> tuple[int, int]:
     """Comment out donor mi_ext mount/wait triggers inside init.*.rc files."""
     if not init_dir.is_dir():
@@ -220,6 +306,11 @@ def main(argv: list[str] | None = None) -> int:
     p_se.add_argument("--dir", type=Path, required=True)
     p_se.add_argument("--patterns", type=Path, required=True)
 
+    p_vcil = sub.add_parser("patch-vendor-cil", help="Patch base vendor_sepolicy.cil for HyperOS 3 secilc")
+    p_vcil.add_argument("--cil", type=Path, required=True)
+    p_vcil.add_argument("--vers-file", type=Path, default=None)
+    p_vcil.add_argument("--permissive", action="store_true")
+
     p_init = sub.add_parser("patch-init", help="Comment out mi_ext mount lines in init rc files")
     p_init.add_argument("--dir", type=Path, required=True)
 
@@ -233,6 +324,14 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "strip-selinux":
         files_touched, removed = strip_selinux_dir(args.dir, args.patterns)
         print(f"SELinux strip complete: files={files_touched}, removed={removed}")
+        return 0
+    if args.command == "patch-vendor-cil":
+        vers: str | None = None
+        if args.vers_file is not None and args.vers_file.is_file():
+            vers = args.vers_file.read_text(encoding="utf-8", errors="replace").strip() or None
+        stats = patch_vendor_cil(args.cil, vers=vers, permissive=args.permissive)
+        summary = ", ".join(f"{k}={v}" for k, v in stats.items())
+        print(f"Vendor CIL patch complete: {summary}")
         return 0
     if args.command == "patch-init":
         files_touched, commented = patch_init_dir(args.dir)

@@ -159,6 +159,30 @@ for se_dir in \
   fi
 done
 
+# 5b. Patch base vendor_sepolicy.cil for HyperOS 3.0 secilc compatibility
+# (and allow init early-init permissive switch when SELINUX_PERMISSIVE=true).
+VENDOR_CIL="${EXTRACTED_DIR}/vendor/etc/selinux/vendor_sepolicy.cil"
+VENDOR_VERS="${EXTRACTED_DIR}/vendor/etc/selinux/plat_sepolicy_vers.txt"
+if [[ ! -f "${VENDOR_CIL}" ]]; then
+  echo "ERROR: ${VENDOR_CIL} missing; cannot patch vendor SELinux CIL" >&2
+  exit 1
+fi
+VENDOR_CIL_ARGS=(--cil "${VENDOR_CIL}" --vers-file "${VENDOR_VERS}")
+if [[ "${SELINUX_PERMISSIVE}" == "true" ]]; then
+  VENDOR_CIL_ARGS+=(--permissive)
+fi
+log "Patching ${VENDOR_CIL} (permissive=${SELINUX_PERMISSIVE})..."
+sudo python3 "${REPO_ROOT}/scripts/selinux_vintf_patcher.py" patch-vendor-cil "${VENDOR_CIL_ARGS[@]}"
+
+if [[ "${SELINUX_PERMISSIVE}" == "true" && -d "${EXTRACTED_DIR}/product/etc/init" ]]; then
+  log "Installing product/etc/init/init.hyper_selinux.rc (early-init enforcing=0)..."
+  sudo tee "${EXTRACTED_DIR}/product/etc/init/init.hyper_selinux.rc" >/dev/null <<'EOF'
+on early-init
+    write /sys/fs/selinux/enforce 0
+EOF
+  sudo chmod 0644 "${EXTRACTED_DIR}/product/etc/init/init.hyper_selinux.rc"
+fi
+
 for init_dir in \
   "${EXTRACTED_DIR}/system/system/etc/init" \
   "${EXTRACTED_DIR}/system_ext/etc/init" \

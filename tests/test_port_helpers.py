@@ -141,7 +141,8 @@ class FsConfigSyncTests(unittest.TestCase):
             self.assertIn("product/bin/new_tool 0 2000 0755", fs_text)
             self.assertIn("product/lib64/libstdc++.so 0 0 0644", fs_text)
             self.assertIn(r"/product/lib64/libstdc\+\+\.so u:object_r:system_lib_file:s0", fc_text)
-            self.assertIn(r"/product/bin/new_tool u:object_r:system_bin_file:s0", fc_text)
+            self.assertIn(r"/product/bin/new_tool u:object_r:system_file:s0", fc_text)
+            self.assertNotIn("system_bin_file", fc_text)
 
             # Every emitted regex pattern in file_contexts must compile cleanly
             fc_lines = fc_text.splitlines()
@@ -199,6 +200,85 @@ class FsConfigSyncTests(unittest.TestCase):
                 fc_after = fc_cfg.read_text(encoding="utf-8").splitlines()
                 self.assertEqual(fc_after[0], "/.* u:object_r:system_file:s0")
                 self.assertEqual(fc_after.count(fc_after[0]), 1)
+
+    def test_fallback_file_contexts_last_match_wins_and_file_types(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            fc_file = Path(tmp) / "plat_file_contexts"
+            fc_file.write_text(
+                "# Comment line\n"
+                "/system/bin(/.*)? u:object_r:system_file:s0\n"
+                "/system/bin/sh -- u:object_r:shell_exec:s0\n"
+                "/system/bin/sh -l u:object_r:system_file:s0\n"
+                "/system/bin/init u:object_r:init_exec:s0\n"
+                "/system/app -d u:object_r:system_app_dir:s0\n"
+                "/system/app/foo\\.apk u:object_r:apk_data_file:s0\n"
+                "/system/bin/skip <<none>>\n"
+                "/system/bin/mi_bad u:object_r:mi_ext_file:s0\n"
+                "/system/bin/old_bad u:object_r:system_bin_file:s0\n"
+                "/system/vendor/lib.* u:object_r:vendor_file:s0\n"
+                "/system/vendor/lib64/special\\.so u:object_r:same_process_hal_file:s0\n",
+                encoding="utf-8",
+            )
+            matcher = fs_config_sync.FileContextsMatcher.from_file(fc_file)
+            self.assertEqual(matcher.lookup("/system/bin/init", False, False), "u:object_r:init_exec:s0")
+            self.assertEqual(matcher.lookup("/system/bin/sh", False, False), "u:object_r:shell_exec:s0")
+            self.assertEqual(matcher.lookup("/system/bin/sh", False, True), "u:object_r:system_file:s0")
+            self.assertEqual(matcher.lookup("/system/app", True, False), "u:object_r:system_app_dir:s0")
+            self.assertEqual(matcher.lookup("/system/app/foo.apk", False, False), "u:object_r:apk_data_file:s0")
+            # <<none>>, mi_ext_file, and system_bin_file are skipped so earlier /system/bin(/.*)? wins
+            self.assertEqual(matcher.lookup("/system/bin/skip", False, False), "u:object_r:system_file:s0")
+            self.assertEqual(matcher.lookup("/system/bin/mi_bad", False, False), "u:object_r:system_file:s0")
+            self.assertEqual(matcher.lookup("/system/bin/old_bad", False, False), "u:object_r:system_file:s0")
+            # Later literal rule beats earlier regex rule
+            self.assertEqual(
+                matcher.lookup("/system/vendor/lib64/special.so", False, False),
+                "u:object_r:same_process_hal_file:s0",
+            )
+            self.assertEqual(
+                matcher.lookup("/system/vendor/lib64/other.so", False, False),
+                "u:object_r:vendor_file:s0",
+            )
+
+    def test_parse_vfs_capability_xattr(self) -> None:
+        import struct
+
+        # v1 (12 bytes)
+        v1 = struct.pack("<3I", 0x01000000, 0x000000C0, 0)
+        self.assertEqual(fs_config_sync.parse_vfs_capability_xattr(v1), 0xC0)
+        # v2 (20 bytes, 64-bit mask)
+        v2 = struct.pack("<5I", 0x02000000, 0x00000020, 0, 0x00000001, 0)
+        self.assertEqual(fs_config_sync.parse_vfs_capability_xattr(v2), (1 << 32) | 0x20)
+        # v3 (24 bytes, vfs_ns_cap_data)
+        v3 = struct.pack("<6I", 0x03000000, 0x00002000, 0, 0, 0, 0)
+        self.assertEqual(fs_config_sync.parse_vfs_capability_xattr(v3), 0x2000)
+        # zero/short/unknown version
+        self.assertIsNone(fs_config_sync.parse_vfs_capability_xattr(struct.pack("<3I", 0x01000000, 0, 0)))
+        self.assertIsNone(fs_config_sync.parse_vfs_capability_xattr(b"\x00" * 8))
+        self.assertIsNone(fs_config_sync.parse_vfs_capability_xattr(struct.pack("<5I", 0x09000000, 1, 0, 0, 0)))
+
+    def test_sync_sanitizes_mi_ext_and_system_bin_file(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+            root = t / "product"
+            (root / "bin").mkdir(parents=True)
+            (root / "etc").mkdir(parents=True)
+            (root / "bin" / "tool").write_bytes(b"x")
+            (root / "etc" / "mi.xml").write_bytes(b"x")
+            fs_cfg = t / "product_fs_config"
+            fc_cfg = t / "product_file_contexts"
+            fs_cfg.write_text("", encoding="utf-8")
+            fc_cfg.write_text(
+                "/.* u:object_r:system_file:s0\n"
+                "/product/bin/tool u:object_r:system_bin_file:s0\n"
+                "/product/etc/mi\\.xml u:object_r:mi_ext_file:s0\n",
+                encoding="utf-8",
+            )
+            fs_config_sync.sync(root, "product", fs_cfg, fc_cfg)
+            fc_text = fc_cfg.read_text(encoding="utf-8")
+            self.assertNotIn("system_bin_file", fc_text)
+            self.assertNotIn("mi_ext_file", fc_text)
+            self.assertIn("/product/bin/tool u:object_r:system_file:s0", fc_text)
+            self.assertIn(r"/product/etc/mi\.xml u:object_r:system_file:s0", fc_text)
 
 
 class SelinuxVintfPatcherTests(unittest.TestCase):
@@ -289,6 +369,43 @@ class SelinuxVintfPatcherTests(unittest.TestCase):
                 images=[("system", img1), ("vendor", img2)],
             )
             self.assertFalse(ok_headroom, report_headroom)
+
+    def test_patch_vendor_cil_strips_qpr2_and_adds_permissive_idempotently(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cil = Path(tmp) / "vendor_sepolicy.cil"
+            cil.write_text(
+                "(allow ot_rcp self (netlink_route_socket (nlmsg)))\n"
+                "(allow ot_rcp self (netlink_route_socket (nlmsg_read nlmsg_readpriv)))\n"
+                "(allow hal_foo self (netlink_route_socket (read nlmsg nlmsg_write)))\n"
+                "(allowx ot_rcp self (nlmsg netlink_route_socket (0x12 0x16)))\n"
+                "(dontaudit vendor-qti-testscripts kernel_202504 (system (module_load firmware_load)))\n"
+                "(dontaudit other_dom kernel_202504 (system (module_load firmware_load)))\n"
+                "(dontaudit only_fw kernel_202504 (system (firmware_load)))\n",
+                encoding="utf-8",
+            )
+            stats1 = selinux_vintf_patcher.patch_vendor_cil(cil, vers="202504", permissive=True)
+            self.assertEqual(stats1["dropped_nlmsg"], 2)
+            self.assertEqual(stats1["trimmed_nlmsg"], 1)
+            self.assertEqual(stats1["dropped_qti"], 1)
+            self.assertEqual(stats1["trimmed_firmware_load"], 1)
+            self.assertEqual(stats1["dropped_firmware_load"], 1)
+            self.assertEqual(stats1["added_permissive"], 3)
+
+            out = cil.read_text(encoding="utf-8")
+            self.assertEqual(out.count("("), out.count(")"))
+            self.assertIsNone(re.search(r"(?<![A-Za-z0-9_])nlmsg(?![A-Za-z0-9_])", out))
+            self.assertIn("(allow ot_rcp self (netlink_route_socket (nlmsg_read nlmsg_readpriv)))", out)
+            self.assertIn("(allow hal_foo self (netlink_route_socket (read nlmsg_write)))", out)
+            self.assertNotIn("vendor-qti-testscripts", out)
+            self.assertNotIn("firmware_load", out)
+            self.assertIn("(dontaudit other_dom kernel_202504 (system (module_load)))", out)
+            self.assertIn("(allow init_202504 kernel_202504 (security (setenforce)))", out)
+            self.assertIn("(allow init_202504 selinuxfs_202504 (dir (getattr search open read)))", out)
+            self.assertIn("(allow init_202504 selinuxfs_202504 (file (getattr open read write)))", out)
+
+            stats2 = selinux_vintf_patcher.patch_vendor_cil(cil, vers="202504", permissive=True)
+            self.assertEqual(stats2["added_permissive"], 0)
+            self.assertEqual(cil.read_text(encoding="utf-8"), out)
 
 
 class FstabPatcherTests(unittest.TestCase):
