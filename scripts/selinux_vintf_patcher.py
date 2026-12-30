@@ -199,6 +199,7 @@ def patch_vendor_cil(cil_path: Path, vers: str | None = None, permissive: bool =
             f"(allow init_{vers} kernel_{vers} (security (setenforce)))",
             f"(allow init_{vers} selinuxfs_{vers} (dir (getattr search open read)))",
             f"(allow init_{vers} selinuxfs_{vers} (file (getattr open read write)))",
+            "(typepermissive init)",
         ]
         to_add = [r for r in perm_rules if r not in existing_lines]
         if to_add:
@@ -215,6 +216,17 @@ def patch_vendor_cil(cil_path: Path, vers: str | None = None, permissive: bool =
 
     cil_path.write_bytes(out.encode("utf-8"))
     return stats
+
+
+def patch_vendor_property_contexts(vpc_path: Path) -> int:
+    """Remap missing donor-absent vendor_fingerprint_prop context to vendor_default_prop."""
+    text = vpc_path.read_text(encoding="utf-8", errors="replace").replace("\r\n", "\n")
+    old_ctx = "u:object_r:vendor_fingerprint_prop:s0"
+    new_ctx = "u:object_r:vendor_default_prop:s0"
+    count = text.count(old_ctx)
+    if count:
+        vpc_path.write_bytes(text.replace(old_ctx, new_ctx).encode("utf-8"))
+    return count
 
 
 def patch_init_dir(init_dir: Path) -> tuple[int, int]:
@@ -310,6 +322,7 @@ def main(argv: list[str] | None = None) -> int:
     p_vcil.add_argument("--cil", type=Path, required=True)
     p_vcil.add_argument("--vers-file", type=Path, default=None)
     p_vcil.add_argument("--permissive", action="store_true")
+    p_vcil.add_argument("--prop-contexts", type=Path, default=None)
 
     p_init = sub.add_parser("patch-init", help="Comment out mi_ext mount lines in init rc files")
     p_init.add_argument("--dir", type=Path, required=True)
@@ -330,6 +343,8 @@ def main(argv: list[str] | None = None) -> int:
         if args.vers_file is not None and args.vers_file.is_file():
             vers = args.vers_file.read_text(encoding="utf-8", errors="replace").strip() or None
         stats = patch_vendor_cil(args.cil, vers=vers, permissive=args.permissive)
+        if args.prop_contexts is not None and args.prop_contexts.is_file():
+            stats["remapped_prop_contexts"] = patch_vendor_property_contexts(args.prop_contexts)
         summary = ", ".join(f"{k}={v}" for k, v in stats.items())
         print(f"Vendor CIL patch complete: {summary}")
         return 0

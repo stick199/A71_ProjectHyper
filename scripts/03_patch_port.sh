@@ -168,6 +168,9 @@ if [[ ! -f "${VENDOR_CIL}" ]]; then
   exit 1
 fi
 VENDOR_CIL_ARGS=(--cil "${VENDOR_CIL}" --vers-file "${VENDOR_VERS}")
+if [[ -f "${EXTRACTED_DIR}/vendor/etc/selinux/vendor_property_contexts" ]]; then
+  VENDOR_CIL_ARGS+=(--prop-contexts "${EXTRACTED_DIR}/vendor/etc/selinux/vendor_property_contexts")
+fi
 if [[ "${SELINUX_PERMISSIVE}" == "true" ]]; then
   VENDOR_CIL_ARGS+=(--permissive)
 fi

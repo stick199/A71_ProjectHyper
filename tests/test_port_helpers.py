@@ -389,7 +389,7 @@ class SelinuxVintfPatcherTests(unittest.TestCase):
             self.assertEqual(stats1["dropped_qti"], 1)
             self.assertEqual(stats1["trimmed_firmware_load"], 1)
             self.assertEqual(stats1["dropped_firmware_load"], 1)
-            self.assertEqual(stats1["added_permissive"], 3)
+            self.assertEqual(stats1["added_permissive"], 4)
 
             out = cil.read_text(encoding="utf-8")
             self.assertEqual(out.count("("), out.count(")"))
@@ -402,10 +402,25 @@ class SelinuxVintfPatcherTests(unittest.TestCase):
             self.assertIn("(allow init_202504 kernel_202504 (security (setenforce)))", out)
             self.assertIn("(allow init_202504 selinuxfs_202504 (dir (getattr search open read)))", out)
             self.assertIn("(allow init_202504 selinuxfs_202504 (file (getattr open read write)))", out)
+            self.assertIn("(typepermissive init)", out)
 
             stats2 = selinux_vintf_patcher.patch_vendor_cil(cil, vers="202504", permissive=True)
             self.assertEqual(stats2["added_permissive"], 0)
             self.assertEqual(cil.read_text(encoding="utf-8"), out)
+
+    def test_patch_vendor_property_contexts_remaps_fingerprint_prop(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            vpc = Path(tmp) / "vendor_property_contexts"
+            vpc.write_text(
+                "vendor.keep.prop u:object_r:vendor_default_prop:s0\n"
+                "vendor.finger.down u:object_r:vendor_fingerprint_prop:s0\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(selinux_vintf_patcher.patch_vendor_property_contexts(vpc), 1)
+            text = vpc.read_text(encoding="utf-8")
+            self.assertNotIn("vendor_fingerprint_prop", text)
+            self.assertIn("vendor.finger.down u:object_r:vendor_default_prop:s0", text)
+            self.assertEqual(selinux_vintf_patcher.patch_vendor_property_contexts(vpc), 0)
 
 
 class FstabPatcherTests(unittest.TestCase):
