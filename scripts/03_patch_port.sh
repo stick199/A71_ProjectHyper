@@ -221,7 +221,8 @@ if [[ "${FS_TYPE}" == "erofs" ]]; then
   log "Vendor fstab EROFS patching complete (${VENDOR_EROFS_COUNT} erofs entries total)."
 fi
 
-# 7. Add ZRAM ZSTD init hook when bundling HyperKernel.
+# 7. Add ZRAM ZSTD init hook when bundling HyperKernel and disable early fstab zram0
+#    so HyperOS system_perf_init initializes zram0 cleanly once (avoids zsmalloc g_pool UAF).
 if [[ -n "${CUSTOM_KERNEL_URL}" && -d "${EXTRACTED_DIR}/product/etc/init" ]]; then
   log "Installing product/etc/init/init.hyper_zram.rc (zstd)..."
   sudo tee "${EXTRACTED_DIR}/product/etc/init/init.hyper_zram.rc" >/dev/null <<'EOF'
@@ -229,6 +230,107 @@ on init
     write /sys/block/zram0/comp_algorithm zstd
 EOF
   sudo chmod 0644 "${EXTRACTED_DIR}/product/etc/init/init.hyper_zram.rc"
+fi
+
+if [[ -d "${EXTRACTED_DIR}/vendor/etc" ]]; then
+  for fstab_file in "${EXTRACTED_DIR}/vendor/etc"/fstab.*; do
+    [[ -f "${fstab_file}" ]] || continue
+    if grep -qE '^[[:space:]]*/dev/block/zram0[[:space:]]' "${fstab_file}"; then
+      log "Disabling early zram0 swap in ${fstab_file}..."
+      sudo python3 "${REPO_ROOT}/scripts/fstab_patcher.py" disable-zram "${fstab_file}"
+    fi
+  done
+fi
+
+# 7b. Install BPF filter + /dev/pmsg0 guard (skips incompatible vendor osrtpPolicy.o
+#     and avoids Samsung CONFIG_PSTORE_PMSG_SSPLOG memcpy overflow on large JSON logs).
+if [[ -d "${EXTRACTED_DIR}/vendor/bin" && -d "${EXTRACTED_DIR}/vendor/etc/init" ]]; then
+  log "Installing vendor/bin/hyper_bpffix.sh and vendor/etc/init/init.hyper_bpffix.rc..."
+  sudo tee "${EXTRACTED_DIR}/vendor/bin/hyper_bpffix.sh" >/dev/null <<'EOF'
+#!/vendor/bin/sh
+TB=/vendor/bin/toybox_vendor
+if [ -e /dev/pmsg0 ]; then
+    $TB rm -f /dev/pmsg0
+    echo "hyper_bpffix: removed /dev/pmsg0" > /dev/kmsg
+fi
+SRC=/apex/com.android.tethering/etc/bpf/netd_shared
+DST=/dev/hyper_bpf_netd
+if [ -d "$SRC" ] && [ -f "$SRC/osrtpPolicy.o" ]; then
+    $TB mkdir -p "$DST"
+    for f in "$SRC"/*.o; do
+        [ -f "$f" ] || continue
+        base="${f##*/}"
+        case "$base" in
+            osrtpPolicy.o|mi_*.o|*miui*.o) continue ;;
+        esac
+        $TB cp -a "$f" "$DST/$base"
+    done
+    $TB chmod 0755 "$DST"
+    $TB chmod 0644 "$DST"/*.o 2>/dev/null || true
+    $TB chown 0:0 "$DST" "$DST"/*.o 2>/dev/null || true
+    $TB mount -o bind "$DST" "$SRC"
+    echo "hyper_bpffix: bind-mounted $DST -> $SRC" > /dev/kmsg
+fi
+EOF
+  sudo chmod 0755 "${EXTRACTED_DIR}/vendor/bin/hyper_bpffix.sh"
+
+  sudo tee "${EXTRACTED_DIR}/vendor/etc/init/init.hyper_bpffix.rc" >/dev/null <<'EOF'
+on init
+    rm /dev/pmsg0
+
+on post-fs
+    rm /dev/pmsg0
+
+on post-fs-data
+    rm /dev/pmsg0
+    exec u:r:init:s0 root root -- /vendor/bin/sh /vendor/bin/hyper_bpffix.sh
+
+on early-boot
+    rm /dev/pmsg0
+EOF
+  sudo chmod 0644 "${EXTRACTED_DIR}/vendor/etc/init/init.hyper_bpffix.rc"
+fi
+
+# 7c. Patch LineageOS composer@2.4-service to skip unknown QTI vendor HWC commands (0x8000000).
+COMPOSER_BIN="${EXTRACTED_DIR}/vendor/bin/hw/android.hardware.graphics.composer@2.4-service"
+if [[ -f "${COMPOSER_BIN}" ]]; then
+  log "Patching ${COMPOSER_BIN} for HyperOS 3 SurfaceFlinger compatibility..."
+  sudo python3 "${REPO_ROOT}/scripts/patch_composer.py" "${COMPOSER_BIN}"
+fi
+
+# 7d. Register missing shared libraries required by TeleService/IMS/Bluetooth apps.
+if [[ -d "${EXTRACTED_DIR}/vendor/etc/permissions" && -d "${EXTRACTED_DIR}/system_ext/framework" ]]; then
+  log "Generating vendor/etc/permissions/hyper_missing_libs.xml..."
+  sudo python3 - "${EXTRACTED_DIR}" <<'PY'
+import sys
+from pathlib import Path
+
+ext_dir = Path(sys.argv[1])
+fw_dir = ext_dir / "system_ext" / "framework"
+out_xml = ext_dir / "vendor" / "etc" / "permissions" / "hyper_missing_libs.xml"
+
+libs = [
+    ("continuity_sdk_app", "miui-appcompat.appcontinuity.jar"),
+    ("com.qualcomm.qti.uceservice-V2.0-java", "com.qualcomm.qti.uceservice-V2.0-java.jar"),
+    ("com.qualcomm.qti.uceservice-V2.1-java", "com.qualcomm.qti.uceservice-V2.1-java.jar"),
+    ("com.qualcomm.qti.uceservice-V2.2-java", "com.qualcomm.qti.uceservice-V2.2-java.jar"),
+    ("com.qualcomm.qti.uceservice-V2.3-java", "com.qualcomm.qti.uceservice-V2.3-java.jar"),
+    ("vendor.qti.ims.uceaidlservice-V1-java", "vendor.qti.ims.uceaidlservice-V1-java.jar"),
+]
+entries = [
+    f'    <library name="{name}"\n             file="/system_ext/framework/{jar}"/>'
+    for name, jar in libs
+    if (fw_dir / jar).is_file()
+]
+if entries:
+    body = '<?xml version="1.0" encoding="utf-8"?>\n<permissions>\n' + "\n".join(entries) + "\n</permissions>\n"
+    out_xml.write_bytes(body.encode("utf-8"))
+    print(f"Registered {len(entries)} shared libraries in {out_xml}")
+else:
+    print("No matching missing shared library jars found.")
+PY
+  [[ -f "${EXTRACTED_DIR}/vendor/etc/permissions/hyper_missing_libs.xml" ]] && \
+    sudo chmod 0644 "${EXTRACTED_DIR}/vendor/etc/permissions/hyper_missing_libs.xml"
 fi
 
 # 8. Build AVB-disabled vbmeta.img (flags=2 disables dm-verity + verification).
@@ -288,8 +390,8 @@ if [[ -n "${CUSTOM_KERNEL_URL}" || "${SELINUX_PERMISSIVE}" == "true" || "${FS_TY
       fi
     fi
 
-    # Patch cmdline flags (android.is_aosp=1 for custom kernel, androidboot.selinux=permissive when requested)
-    CUSTOM_KERNEL_ENABLED="$([[ -n "${CUSTOM_KERNEL_URL}" ]] && echo true || echo false)" \
+    # Patch cmdline flags: strip android.is_aosp (keeps HyperKernel CONFIG_FAKE_UNAME_5_10
+    # active for bpfloader/netbpfload/netd/uprobestats) and set selinux permissive if requested.
     SELINUX_PERMISSIVE="${SELINUX_PERMISSIVE}" \
     python3 - <<'PY'
 import os
@@ -308,8 +410,18 @@ def set_cmdline_flag(hdr: str, key: str, value: str) -> str:
         return re.sub(r"^(cmdline=.*)$", rf"\1 {pair}", hdr, count=1, flags=re.M)
     return hdr.rstrip("\n") + f"\ncmdline={pair}\n"
 
-if os.environ.get("CUSTOM_KERNEL_ENABLED") == "true":
-    text = set_cmdline_flag(text, "android.is_aosp", "1")
+def strip_cmdline_flag(hdr: str, key: str) -> str:
+    lines = []
+    for ln in hdr.splitlines():
+        if ln.startswith("cmdline="):
+            val = re.sub(rf"(^|\s){re.escape(key)}=\S+", "", ln[len("cmdline="):])
+            val = re.sub(r"\s{2,}", " ", val).strip()
+            lines.append(f"cmdline={val}")
+        else:
+            lines.append(ln)
+    return "\n".join(lines) + "\n"
+
+text = strip_cmdline_flag(text, "android.is_aosp")
 if os.environ.get("SELINUX_PERMISSIVE") == "true":
     text = set_cmdline_flag(text, "androidboot.selinux", "permissive")
 
@@ -319,23 +431,32 @@ for ln in text.splitlines():
         print(f"Updated boot header {ln}")
 PY
 
-    if [[ "${FS_TYPE}" == "erofs" && -f ramdisk.cpio ]]; then
-      log "Scanning boot ramdisk.cpio for fstab files to patch for EROFS..."
+    if [[ -f ramdisk.cpio ]]; then
+      log "Scanning boot ramdisk.cpio for fstab files to patch..."
       magiskboot cpio ramdisk.cpio "ls" 2>/dev/null | head -n 60 || true
-      RD_EROFS_FOUND=0
+      RD_FSTAB_FOUND=0
       for cand in fstab.qcom first_stage_ramdisk/fstab.qcom system/etc/fstab.qcom vendor/etc/fstab.qcom; do
         tmp_fstab="${BOOT_WORK}/rd_$(basename "${cand}")"
         rm -f "${tmp_fstab}"
         if magiskboot cpio ramdisk.cpio "extract ${cand} ${tmp_fstab}" 2>/dev/null && [[ -s "${tmp_fstab}" ]]; then
-          if grep -qE '^(system|system_ext|product)[[:space:]]' "${tmp_fstab}"; then
+          modified=0
+          if [[ "${FS_TYPE}" == "erofs" ]] && grep -qE '^(system|system_ext|product)[[:space:]]' "${tmp_fstab}"; then
             log "Patching ramdisk ${cand} for EROFS..."
             python3 "${REPO_ROOT}/scripts/fstab_patcher.py" patch-erofs "${tmp_fstab}"
+            modified=1
+          fi
+          if grep -qE '^[[:space:]]*/dev/block/zram0[[:space:]]' "${tmp_fstab}"; then
+            log "Disabling early zram0 swap in ramdisk ${cand}..."
+            python3 "${REPO_ROOT}/scripts/fstab_patcher.py" disable-zram "${tmp_fstab}"
+            modified=1
+          fi
+          if [[ "${modified}" -eq 1 ]]; then
             magiskboot cpio ramdisk.cpio "add 0644 ${cand} ${tmp_fstab}"
-            RD_EROFS_FOUND=$((RD_EROFS_FOUND + 1))
+            RD_FSTAB_FOUND=$((RD_FSTAB_FOUND + 1))
           fi
         fi
       done
-      log "Ramdisk EROFS fstab files patched: ${RD_EROFS_FOUND}"
+      log "Ramdisk fstab files patched: ${RD_FSTAB_FOUND}"
     fi
 
     magiskboot repack boot.img new_boot.img

@@ -48,3 +48,12 @@ product/app/VoiceAssistAndroidT
 product/app/AIAsstVision
 # product/app/Joyose
 # system/system/app/Joyose
+
+# Play Auto Installs (PAI) & OEM auto-downloaders
+product/priv-app/GooglePartnerSetup
+product/priv-app/GoogleOneTimeInitializer
+product/priv-app/AutoRegistration
+product/data-app/GooglePartnerSetup
+product/data-app/AutoRegistration
+product/app/com.xiaomi.ugd
+product/app/DeviceInfoQR

@@ -66,6 +66,8 @@ def _default_selinux_context(part_name: str, rel_posix: str) -> str:
     """Choose a valid default SELinux label based on partition and path."""
     parts = rel_posix.split("/") if rel_posix else []
     if part_name in ("vendor", "odm"):
+        if parts and parts[0] == "etc":
+            return "u:object_r:vendor_configs_file:s0"
         return "u:object_r:vendor_file:s0"
     if ("lib" in parts or "lib64" in parts) and rel_posix.endswith(".so"):
         return "u:object_r:system_lib_file:s0"

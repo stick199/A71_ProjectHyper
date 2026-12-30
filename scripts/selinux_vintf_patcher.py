@@ -70,8 +70,19 @@ def _split_cil_top_level(text: str) -> list[str]:
     return blocks
 
 
+_SIMPLE_TYPEATTR_RE = re.compile(
+    r"^(\s*\(typeattributeset\s+\S+\s+\()([^()]+)(\)\s*\)\s*)$",
+    re.S,
+)
+
+
 def strip_cil_file(path: Path, patterns: list[re.Pattern[str]]) -> int:
-    """Remove top-level S-expression blocks matching any pattern from a .cil file."""
+    """Remove top-level S-expression blocks matching any pattern from a .cil file.
+
+    For simple ``(typeattributeset <attr> (<tok1> <tok2> ...))`` blocks with no
+    nested expressions, strips only matching member tokens so unrelated domains
+    keep their membership (dropping the block only if zero tokens remain).
+    """
     text = path.read_text(encoding="utf-8", errors="replace")
     blocks = _split_cil_top_level(text)
     kept: list[str] = []
@@ -79,6 +90,17 @@ def strip_cil_file(path: Path, patterns: list[re.Pattern[str]]) -> int:
     for block in blocks:
         stripped = block.lstrip()
         if stripped.startswith("(") and any(p.search(block) for p in patterns):
+            m = _SIMPLE_TYPEATTR_RE.match(block)
+            if m:
+                prefix, body, suffix = m.groups()
+                tokens = body.split()
+                kept_tokens = [tok for tok in tokens if not any(p.search(tok) for p in patterns)]
+                if len(kept_tokens) < len(tokens):
+                    removed += len(tokens) - len(kept_tokens)
+                    if kept_tokens:
+                        sep = "\n  " if "\n" in body else " "
+                        kept.append(f"{prefix}{sep.join(kept_tokens)}{suffix}")
+                    continue
             removed += 1
             continue
         kept.append(block)

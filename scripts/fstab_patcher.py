@@ -80,6 +80,29 @@ def patch_erofs_fstab(fstab_path: Path, partitions: list[str]) -> int:
     return added
 
 
+def disable_zram_fstab(fstab_path: Path) -> int:
+    """Comment out active /dev/block/zram0 swap lines (idempotent, LF-only).
+
+    Returns the number of zram0 lines commented out.
+    """
+    raw = fstab_path.read_text(encoding="utf-8", errors="replace").replace("\r\n", "\n")
+    lines = raw.splitlines()
+    out_lines: list[str] = []
+    changed = 0
+    for line in lines:
+        stripped = line.lstrip()
+        if stripped and not stripped.startswith("#") and stripped.startswith("/dev/block/zram0"):
+            cols = stripped.split()
+            if len(cols) >= 3 and cols[0] == "/dev/block/zram0" and cols[2] == "swap":
+                out_lines.append(f"# [a71-port] {line}")
+                changed += 1
+                continue
+        out_lines.append(line)
+    if changed > 0:
+        fstab_path.write_bytes(("\n".join(out_lines) + "\n").encode("utf-8"))
+    return changed
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Patch Android fstab for EROFS mounts")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -92,10 +115,16 @@ def main(argv: list[str] | None = None) -> int:
         default=["system", "system_ext", "product"],
     )
 
+    p_zram = sub.add_parser("disable-zram", help="Comment out /dev/block/zram0 swap entries")
+    p_zram.add_argument("fstab_path", type=Path)
+
     args = parser.parse_args(argv)
     if args.command == "patch-erofs":
         added = patch_erofs_fstab(args.fstab_path, args.partitions)
         print(f"Patched {args.fstab_path}: added={added} erofs entries")
+    elif args.command == "disable-zram":
+        changed = disable_zram_fstab(args.fstab_path)
+        print(f"Patched {args.fstab_path}: disabled={changed} zram entries")
     return 0
 
 

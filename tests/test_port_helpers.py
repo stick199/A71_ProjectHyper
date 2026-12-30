@@ -12,6 +12,7 @@ sys.path.insert(0, str(SCRIPTS_DIR))
 
 import fs_config_sync
 import fstab_patcher
+import patch_composer
 import prop_patcher
 import sdat2img
 import selinux_vintf_patcher
@@ -461,6 +462,73 @@ class FstabPatcherTests(unittest.TestCase):
             # Second pass is idempotent
             added_again = fstab_patcher.patch_erofs_fstab(fstab, ["system", "system_ext", "product"])
             self.assertEqual(added_again, 0)
+
+    def test_disable_zram_fstab_and_idempotency(self) -> None:
+        sample = (
+            "/dev/block/bootdevice/by-name/userdata\t/data\tf2fs\tnoatime\twait\n"
+            "/dev/block/zram0\tnone\tswap\tdefaults\tzramsize=2147483648\n"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            fstab = Path(tmp) / "fstab.qcom"
+            fstab.write_bytes(sample.encode("utf-8"))
+            self.assertEqual(fstab_patcher.disable_zram_fstab(fstab), 1)
+            out = fstab.read_text(encoding="utf-8")
+            self.assertIn("# [a71-port] /dev/block/zram0", out)
+            self.assertNotIn("\n/dev/block/zram0", out)
+            self.assertIn("/dev/block/bootdevice/by-name/userdata", out)
+            self.assertEqual(fstab_patcher.disable_zram_fstab(fstab), 0)
+
+    def test_vendor_default_contexts_and_strip_cil_domain_tokens(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+            vendor = t / "vendor"
+            (vendor / "etc" / "init").mkdir(parents=True)
+            (vendor / "etc" / "permissions").mkdir(parents=True)
+            (vendor / "bin").mkdir(parents=True)
+            (vendor / "etc" / "init" / "init.hyper_bpffix.rc").write_text("on init\n", encoding="utf-8")
+            (vendor / "etc" / "permissions" / "hyper_missing_libs.xml").write_text("<permissions/>\n", encoding="utf-8")
+            (vendor / "bin" / "hyper_bpffix.sh").write_text("#!/vendor/bin/sh\n", encoding="utf-8")
+            fs_cfg = t / "vendor_fs_config"
+            fc_cfg = t / "vendor_file_contexts"
+            fs_cfg.write_text("", encoding="utf-8")
+            fc_cfg.write_text("", encoding="utf-8")
+            fs_config_sync.sync(vendor, "vendor", fs_cfg, fc_cfg)
+            fc_text = fc_cfg.read_text(encoding="utf-8")
+            self.assertIn(r"/vendor/etc/init/init\.hyper_bpffix\.rc u:object_r:vendor_configs_file:s0", fc_text)
+            self.assertIn(r"/vendor/etc/permissions/hyper_missing_libs\.xml u:object_r:vendor_configs_file:s0", fc_text)
+            self.assertIn(r"/vendor/bin/hyper_bpffix\.sh u:object_r:vendor_file:s0", fc_text)
+
+            cil = t / "system_ext_sepolicy.cil"
+            pat_file = t / "strip.list"
+            pat_file.write_text("mi_thermald\n", encoding="utf-8")
+            cil.write_text(
+                "(typeattributeset domain (joyose_app theme misight mi_thermald))\n"
+                "(typeattributeset only_bad (mi_thermald))\n",
+                encoding="utf-8",
+            )
+            removed = selinux_vintf_patcher.strip_cil_file(cil, selinux_vintf_patcher.load_patterns(pat_file))
+            self.assertEqual(removed, 2)
+            out = cil.read_text(encoding="utf-8")
+            self.assertIn("(typeattributeset domain (joyose_app theme misight))", out)
+            self.assertNotIn("mi_thermald", out)
+            self.assertNotIn("only_bad", out)
+
+
+class PatchComposerTests(unittest.TestCase):
+    def test_patch_composer_binary_and_idempotency(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "composer"
+            payload = b"\x7fELF" + b"\x00" * 16 + patch_composer.ORIG_SEQ + b"\xaa" * 16
+            p.write_bytes(payload)
+            self.assertEqual(patch_composer.patch_composer_binary(p, strict=True), "patched")
+            patched = p.read_bytes()
+            self.assertEqual(patched, b"\x7fELF" + b"\x00" * 16 + patch_composer.PATCHED_SEQ + b"\xaa" * 16)
+            self.assertEqual(patch_composer.patch_composer_binary(p, strict=True), "already_patched")
+
+    def test_patch_port_does_not_inject_android_is_aosp(self) -> None:
+        sh_text = (REPO_ROOT / "scripts" / "03_patch_port.sh").read_text(encoding="utf-8")
+        self.assertNotIn('set_cmdline_flag(text, "android.is_aosp", "1")', sh_text)
+        self.assertIn('strip_cmdline_flag(text, "android.is_aosp")', sh_text)
 
 
 class RepoSanityTests(unittest.TestCase):
