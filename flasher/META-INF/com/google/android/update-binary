@@ -113,13 +113,22 @@ sync
 ui_print "Flashing boot.img..."
 unzip -p "$ZIPFILE" "boot.img" | dd of="$BOOT_BLK" bs=1048576 || abort "Failed to flash boot.img"
 
-if [ -n "$DTBO_BLK" ] && unzip -Z1 "$ZIPFILE" 2>/dev/null | grep -qx "dtbo.img"; then
+if [ -n "$DTBO_BLK" ] && unzip -p "$ZIPFILE" "dtbo.img" >/dev/null 2>&1; then
   ui_print "Flashing dtbo.img..."
   unzip -p "$ZIPFILE" "dtbo.img" | dd of="$DTBO_BLK" bs=1048576 || abort "Failed to flash dtbo.img"
 fi
 
 ui_print "Flashing AVB-disabled vbmeta.img..."
-unzip -p "$ZIPFILE" "vbmeta.img" | dd of="$VBMETA_BLK" bs=65536 || abort "Failed to flash vbmeta.img"
+blockdev --setrw "$VBMETA_BLK" 2>/dev/null || true
+if ! (unzip -p "$ZIPFILE" "vbmeta.img" | dd of="$VBMETA_BLK" bs=65536); then
+  VBMETA_MAGIC="$(dd if="$VBMETA_BLK" bs=1 count=4 2>/dev/null || true)"
+  VBMETA_FLAG_HEX="$(dd if="$VBMETA_BLK" bs=1 skip=120 count=4 2>/dev/null | od -An -tx1 2>/dev/null | tr -d ' \n' || true)"
+  if [ "$VBMETA_MAGIC" = "AVB0" ] && [ -n "$VBMETA_FLAG_HEX" ] && [ "$VBMETA_FLAG_HEX" != "00000000" ]; then
+    ui_print "WARNING: vbmeta is read-only, already AVB-disabled (flags=0x${VBMETA_FLAG_HEX}); continuing."
+  else
+    abort "Failed to flash vbmeta.img"
+  fi
+fi
 
 sync
 ui_print "========================================"
