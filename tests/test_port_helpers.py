@@ -530,6 +530,17 @@ class PatchComposerTests(unittest.TestCase):
         self.assertNotIn('set_cmdline_flag(text, "android.is_aosp", "1")', sh_text)
         self.assertIn('strip_cmdline_flag(text, "android.is_aosp")', sh_text)
 
+    def test_calling_and_flashlight_fixes_present(self) -> None:
+        debloat_lines = [
+            ln.strip()
+            for ln in (REPO_ROOT / "device" / "a71" / "debloat_lite.list").read_text(encoding="utf-8").splitlines()
+            if ln.strip() and not ln.strip().startswith("#")
+        ]
+        self.assertNotIn("product/app/LyraSdkApp", debloat_lines)
+        sh_text = (REPO_ROOT / "scripts" / "03_patch_port.sh").read_text(encoding="utf-8")
+        self.assertNotIn('("continuity_sdk_app", "miui-appcompat.appcontinuity.jar")', sh_text)
+        self.assertIn("/sys/class/leds/flashlight/brightness", sh_text)
+
 
 class RepoSanityTests(unittest.TestCase):
     def test_a71_conf_sizes_and_required_keys(self) -> None:

@@ -287,6 +287,10 @@ on post-fs-data
 
 on early-boot
     rm /dev/pmsg0
+
+on boot
+    chown system system /sys/class/leds/flashlight/brightness
+    chmod 0664 /sys/class/leds/flashlight/brightness
 EOF
   sudo chmod 0644 "${EXTRACTED_DIR}/vendor/etc/init/init.hyper_bpffix.rc"
 fi
@@ -310,7 +314,6 @@ fw_dir = ext_dir / "system_ext" / "framework"
 out_xml = ext_dir / "vendor" / "etc" / "permissions" / "hyper_missing_libs.xml"
 
 libs = [
-    ("continuity_sdk_app", "miui-appcompat.appcontinuity.jar"),
     ("com.qualcomm.qti.uceservice-V2.0-java", "com.qualcomm.qti.uceservice-V2.0-java.jar"),
     ("com.qualcomm.qti.uceservice-V2.1-java", "com.qualcomm.qti.uceservice-V2.1-java.jar"),
     ("com.qualcomm.qti.uceservice-V2.2-java", "com.qualcomm.qti.uceservice-V2.2-java.jar"),

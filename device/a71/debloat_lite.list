@@ -28,7 +28,7 @@ product/app/DeviceStatisticsService
 product/app/Email
 product/app/GoogleTTS
 product/app/Health
-product/app/LyraSdkApp
+# Keep product/app/LyraSdkApp (provides continuity_sdk_app required by com.android.phone)
 product/app/MiDrive
 product/app/MiMediaEditor
 product/app/MiuiBugReport
