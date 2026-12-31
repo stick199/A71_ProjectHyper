@@ -24,7 +24,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/stick199/A71_ProjectHyper/releases/tag/a71-hyperos3-garnet-lite-plus"><b>&#x2B07;&#xFE0F; Download Lite+ (EROFS + HyperKernel v1.2)</b></a>
+  <a href="https://github.com/stick199/A71_ProjectHyper/releases/tag/a71-hyperos3-garnet-lite-plus"><b>&#x2B07;&#xFE0F; Download Lite+ (EROFS + HyperKernel v1.3)</b></a>
   &#x2022;
   <a href="https://github.com/stick199/A71_ProjectHyper/releases/tag/a71-hyperos3-garnet-ext4-7.5gb"><b>Lite (7.5 GB EXT4)</b></a>
   &#x2022;
@@ -41,11 +41,12 @@
 
 ## &#x2728; Overview
 
-**Project Hyper** brings Xiaomi's **HyperOS 3.0 (Android 16)** from **Xiaomi.eu `GARNET` (`OS3.0.307.0.WNRCNXM`)** to the **Samsung Galaxy A71 4G (`SM-A715F` / `a71`)**, built cleanly on top of the **LineageOS 23.2 (Android 16)** `boot`, `dtbo`, `vendor`, and `odm` stack with **[`HyperKernel v1.2`](https://github.com/stick199/HyperKernel_A71/releases/tag/v1.2-hyper-a71)** bundled across all three editions.
+**Project Hyper** brings Xiaomi's **HyperOS 3.0 (Android 16)** from **Xiaomi.eu `GARNET` (`OS3.0.307.0.WNRCNXM`)** to the **Samsung Galaxy A71 4G (`SM-A715F` / `a71`)**, built cleanly on top of the **LineageOS 23.2 (Android 16)** `boot`, `dtbo`, `vendor`, and `odm` stack with **[`HyperKernel v1.3`](https://github.com/stick199/HyperKernel_A71/releases/tag/v1.3-hyper-a71)** bundled across all three editions.
 
 ### Key Highlights
+- **Calling &amp; flashlight fixes (`20261231` / `v1.3`)**: Preserves genuine `product/app/LyraSdkApp` (removing the incomplete `continuity_sdk_app` stub override that crashed `com.android.phone` on `ServiceName$Builder`), and exposes `/sys/class/leds/flashlight/brightness` via `leds-s2mu106.c` with `system:system` `0664` permissions for HyperOS quick-toggle torch.
 - **Matched Android 16 base &amp; donor**: LineageOS 23.2 (`a71`) hardware stack paired with Snapdragon 7-series HyperOS 3.0 (`GARNET`) system partitions — lighter and better aligned for Snapdragon 730 (`sm7150`) than flagship dumps.
-- **Display, RIL, SELinux &amp; stability fixes (`20261230`)**: Patches LineageOS `composer@2.4-service` for HyperOS 3 SurfaceFlinger compatibility, registers missing `continuity_sdk_app` &amp; QTI UCE shared libraries (`hyper_missing_libs.xml`), preserves all SELinux domains in `strip_cil_file`, disables early `zram0` double-init, and guards `/dev/pmsg0` alongside `HyperKernel v1.2` fixes.
+- **Display, RIL, SELinux &amp; stability fixes (`20261230`)**: Patches LineageOS `composer@2.4-service` for HyperOS 3 SurfaceFlinger compatibility, registers missing QTI UCE shared libraries (`hyper_missing_libs.xml`), preserves all SELinux domains in `strip_cil_file`, disables early `zram0` double-init, and guards `/dev/pmsg0` alongside `HyperKernel` `zsmalloc` + `CONFIG_PSTORE_PMSG_SSPLOG` fixes.
 - **Native `mi_ext` merge**: Integrates Xiaomi's `mi_ext` content directly into `product` and `system` (merging `build.prop` without clobbering donor properties) so Galaxy A71's stock `fstab` mounts cleanly.
 - **Lite+ `EROFS` (`lz4hc,9`)**: Packs `system`, `system_ext`, and `product` as `EROFS` (31% smaller footprint with faster reads) and patches `fstab.qcom` in both `vendor.img` and boot ramdisk.
 - **Kernel 4.14-safe `ext4` repacking (`Lite` &amp; `Standard`)**: Uses matched AOSP `mke2fs` (avoiding incompatible features such as `orphan_file` / `metadata_csum_seed`), `e2fsdroid -e`, normalized `canned_fs_config` root &amp; `lost+found` entries, and `resize2fs -f -M` shrinking.
@@ -57,30 +58,31 @@
 
 ## &#x1F4E6; Available Releases &amp; Partition Layout
 
-All three editions (`20261230`) share the same patched pipeline and bundle **[`HyperKernel v1.2-hyper-a71`](https://github.com/stick199/HyperKernel_A71/releases/tag/v1.2-hyper-a71)** (`4.14.357-openela-HyperKernel-g5bf78e0f55f3`):
+All three editions (`20261231`) share the same patched pipeline and bundle **[`HyperKernel v1.3-hyper-a71`](https://github.com/stick199/HyperKernel_A71/releases/tag/v1.3-hyper-a71)** (`4.14.357-openela-HyperKernel-gf4324da37630`):
 
 | Edition | FS / Kernel | Super Profile | Used / Limit | Download Size | Parts | Link |
 | --- | --- | --- | ---: | ---: | :---: | --- |
-| **Lite+** *(EROFS, Recommended)* | `erofs` / [`HyperKernel v1.2`](https://github.com/stick199/HyperKernel_A71/releases/tag/v1.2-hyper-a71) | `safe_7.5gb` | `3,855.04 / 7,196.00 MiB` | `~2.96 GiB` | `2` | [**`a71-hyperos3-garnet-lite-plus`**](https://github.com/stick199/A71_ProjectHyper/releases/tag/a71-hyperos3-garnet-lite-plus) |
-| **Lite** *(Safe EXT4)* | `ext4` / [`HyperKernel v1.2`](https://github.com/stick199/HyperKernel_A71/releases/tag/v1.2-hyper-a71) | `safe_7.5gb` | `5,609.65 / 7,196.00 MiB` | `~2.84 GiB` | `2` | [**`a71-hyperos3-garnet-ext4-7.5gb`**](https://github.com/stick199/A71_ProjectHyper/releases/tag/a71-hyperos3-garnet-ext4-7.5gb) |
-| **Standard** *(Full EXT4)* | `ext4` / [`HyperKernel v1.2`](https://github.com/stick199/HyperKernel_A71/releases/tag/v1.2-hyper-a71) | `extended_10.3gb` | `8,974.71 / 9,900.00 MiB` | `~4.32 GiB` | `3` | [**`a71-hyperos3-garnet-ext4`**](https://github.com/stick199/A71_ProjectHyper/releases/tag/a71-hyperos3-garnet-ext4) |
+| **Lite+** *(EROFS, Recommended)* | `erofs` / [`HyperKernel v1.3`](https://github.com/stick199/HyperKernel_A71/releases/tag/v1.3-hyper-a71) | `safe_7.5gb` | `3,857.30 / 7,196.00 MiB` | `~2.96 GiB` | `2` | [**`a71-hyperos3-garnet-lite-plus`**](https://github.com/stick199/A71_ProjectHyper/releases/tag/a71-hyperos3-garnet-lite-plus) |
+| **Lite** *(Safe EXT4)* | `ext4` / [`HyperKernel v1.3`](https://github.com/stick199/HyperKernel_A71/releases/tag/v1.3-hyper-a71) | `safe_7.5gb` | `5,614.14 / 7,196.00 MiB` | `~2.84 GiB` | `2` | [**`a71-hyperos3-garnet-ext4-7.5gb`**](https://github.com/stick199/A71_ProjectHyper/releases/tag/a71-hyperos3-garnet-ext4-7.5gb) |
+| **Standard** *(Full EXT4)* | `ext4` / [`HyperKernel v1.3`](https://github.com/stick199/HyperKernel_A71/releases/tag/v1.3-hyper-a71) | `extended_10.3gb` | `8,974.71 / 9,900.00 MiB` | `~4.32 GiB` | `3` | [**`a71-hyperos3-garnet-ext4`**](https://github.com/stick199/A71_ProjectHyper/releases/tag/a71-hyperos3-garnet-ext4) |
 
 - **Base ROM**: LineageOS 23.2 (`lineage-23.2-20261223-nightly-a71-signed.zip` — `boot`, `dtbo`, `vendor`, `odm`)
 - **Donor ROM**: Xiaomi.eu HyperOS 3.0 `GARNET` (`OS3.0.307.0.WNRCNXM`, Android 16)
-- **Custom Kernel (All Editions)**: [`HyperKernel v1.2-hyper-a71`](https://github.com/stick199/HyperKernel_A71/releases/tag/v1.2-hyper-a71) (`4.14.357-openela-HyperKernel-g5bf78e0f55f3`, Google Clang + ThinLTO, GPLv2 source branch `hyper-16`)
-- **Lite / Lite+ editions** remove incompatible on-device AI models (`taiyi`, `MiAICR`, `AIService`), 3D Super Wallpapers, and replaceable consumer bloat while keeping core HyperOS UI and **Google Play** (`GmsCore`, `Phonesky`, `WebView`, `Gboard`) intact.
+- **Custom Kernel (All Editions)**: [`HyperKernel v1.3-hyper-a71`](https://github.com/stick199/HyperKernel_A71/releases/tag/v1.3-hyper-a71) (`4.14.357-openela-HyperKernel-gf4324da37630`, Google Clang + ThinLTO, GPLv2 source branch `hyper-16`)
+- **Lite / Lite+ editions** remove incompatible on-device AI models (`taiyi`, `MiAICR`, `AIService`), 3D Super Wallpapers, and replaceable consumer bloat while keeping core HyperOS UI, `LyraSdkApp` (`continuity_sdk_app` for calling), and **Google Play** (`GmsCore`, `Phonesky`, `WebView`, `Gboard`) intact.
 
 | Logical Partition | Source | Lite+ (`EROFS` / `7.5 GB`) | Lite (`EXT4` / `7.5 GB`) | Standard (`EXT4` / `10.3 GB`) |
 | --- | --- | ---: | ---: | ---: |
 | `system` | HyperOS 3.0 `GARNET` | `810.17 MiB` | `1,317.49 MiB` | `1,505.59 MiB` |
 | `system_ext` | HyperOS 3.0 `GARNET` | `765.18 MiB` | `1,269.78 MiB` | `1,463.12 MiB` |
-| `product` *(+ `mi_ext`)* | HyperOS 3.0 `GARNET` | `1,617.80 MiB` | `2,360.50 MiB` | `5,177.92 MiB` |
+| `product` *(+ `mi_ext`)* | HyperOS 3.0 `GARNET` | `1,620.07 MiB` | `2,364.98 MiB` | `5,177.92 MiB` |
 | `vendor` | LineageOS 23.2 (`a71`) | `660.27 MiB` | `660.27 MiB` | `826.45 MiB` |
 | `odm` | LineageOS 23.2 (`a71`) | `1.62 MiB` | `1.62 MiB` | `1.62 MiB` |
-| **Total Used** | | **`3,855.04 MiB`** | **`5,609.65 MiB`** | **`8,974.71 MiB`** |
-| **Free Headroom** | | **`3,340.96 MiB`** | **`1,586.35 MiB`** | **`925.29 MiB`** |
+| **Total Used** | | **`3,857.30 MiB`** | **`5,614.14 MiB`** | **`8,974.71 MiB`** |
+| **Free Headroom** | | **`3,338.70 MiB`** | **`1,581.86 MiB`** | **`925.29 MiB`** |
 
-### HyperKernel `v1.2` Controls (TrustZone-Safe — No OC)
+### HyperKernel `v1.3` Controls (TrustZone-Safe — No OC)
+- **Torch fix (`v1.3`)**: Exposes `/sys/class/leds/flashlight/brightness` (`led_classdev`) backed by calibrated `s2mu106_fled` torch levels for HyperOS quick-toggle flashlight.
 - **Stability fixes (`v1.2`)**: Fixed `mm/zsmalloc.c` `g_pool` use-after-free panic on `zram0` reset (`g_pool_lock`, `cancel_work_sync`); disabled buggy Samsung `CONFIG_PSTORE_PMSG_SSPLOG` hook to avoid `memcpy` overflow on large `pmsg` writes.
 - **Qualcomm Sound Control** (`/sys/kernel/sound_control/`): `headphone_gain`, `mic_gain`, `speaker_gain`, `high_perf_mode` (`LOHIFI`)
 - **KCAL Display Calibration**: `/sys/devices/platform/kcal_ctrl.0/` &amp; `/sys/module/msm_drm/parameters/kcal_*`
@@ -100,7 +102,9 @@ All three editions (`20261230`) share the same patched pipeline and bundle **[`H
 | Build / Repack / Super Check | ✅ **Verified** | All 3 editions built green on GitHub Actions; `BUDGET CHECK: OK` |
 | Recovery Flasher Safety | ✅ **Included** | Device check, `super` size check, pre-flash SHA-256 |
 | Boot &amp; 60 Hz AMOLED Display | ✅ **Verified (SM-A715F)** | Live-verified with `composer@2.4` HWC patch on Lite+; Lite &amp; Standard rebuilt on the same pipeline |
-| Baseband &amp; Dual-SIM RIL | ✅ **Verified (SM-A715F)** | `A715FXXSBDXB1`, calls/SMS/mobile data working with `hyper_missing_libs.xml` |
+| Baseband &amp; Calling | 🔧 **v1.3 Fix Shipped** | `A715FXXSBDXB1`; `LyraSdkApp` restored to fix `ServiceName$Builder` crash in `com.android.phone` (`audioserver` `setMode` timeout under investigation) |
+| Flashlight Quick-Toggle | 🔧 **v1.3 Fix Shipped** | Added `/sys/class/leds/flashlight/brightness` `led_classdev` (`leds-s2mu106.c`) + `init` permissions |
+| NFC / WPA-WPA2 Wi-Fi | 🔬 **Investigating** | `mNfcAdapter=null` and `reason=23` handshake failure on certain routers reported in logs |
 | System Services &amp; Bloatware | ✅ **Fixed** | 52 SELinux domains restored; Play Auto Installs (`autoinstalls` / `GooglePartnerSetup`) stripped |
 | SELinux / AVB Bring-up | 🛠️ **Permissive** | `vbmeta` AVB disabled (`flags=2`), `boot` patched permissive |
 | Camera | 📷 **Use GCam** | Donor `MiuiCamera` removed; install a Snapdragon 730 GCam port |
@@ -120,46 +124,46 @@ All three editions (`20261230`) share the same patched pipeline and bundle **[`H
 
 ### 2. Download All Release Parts
 Download every file from your chosen release into the same folder:
-- **Lite+ (EROFS + HyperKernel v1.2):** [`.001`, `.002` + `SHA256SUMS.txt`](https://github.com/stick199/A71_ProjectHyper/releases/tag/a71-hyperos3-garnet-lite-plus)
-- **Lite (7.5 GB Safe Super EXT4 + HyperKernel v1.2):** [`.001`, `.002` + `SHA256SUMS.txt`](https://github.com/stick199/A71_ProjectHyper/releases/tag/a71-hyperos3-garnet-ext4-7.5gb)
-- **Standard (10.3 GB Full EXT4 + HyperKernel v1.2):** [`.001`, `.002`, `.003` + `SHA256SUMS.txt`](https://github.com/stick199/A71_ProjectHyper/releases/tag/a71-hyperos3-garnet-ext4)
+- **Lite+ (EROFS + HyperKernel v1.3):** [`.001`, `.002` + `SHA256SUMS.txt`](https://github.com/stick199/A71_ProjectHyper/releases/tag/a71-hyperos3-garnet-lite-plus)
+- **Lite (7.5 GB Safe Super EXT4 + HyperKernel v1.3):** [`.001`, `.002` + `SHA256SUMS.txt`](https://github.com/stick199/A71_ProjectHyper/releases/tag/a71-hyperos3-garnet-ext4-7.5gb)
+- **Standard (10.3 GB Full EXT4 + HyperKernel v1.3):** [`.001`, `.002`, `.003` + `SHA256SUMS.txt`](https://github.com/stick199/A71_ProjectHyper/releases/tag/a71-hyperos3-garnet-ext4)
 
 *(GitHub Releases caps single assets at 2 GiB, so the flashable archive is split cleanly.)*
 
 ### 3. Reassemble &amp; Verify Checksum
 
-**Windows (CMD) — Lite+ (EROFS + HyperKernel v1.2):**
+**Windows (CMD) — Lite+ (EROFS + HyperKernel v1.3):**
 ```cmd
-copy /b HyperOS3-a71-20261230-erofs-7.5gb-liteplus.zip.001+HyperOS3-a71-20261230-erofs-7.5gb-liteplus.zip.002 HyperOS3-a71-20261230-erofs-7.5gb-liteplus.zip
-certutil -hashfile HyperOS3-a71-20261230-erofs-7.5gb-liteplus.zip SHA256
+copy /b HyperOS3-a71-20261231-erofs-7.5gb-liteplus.zip.001+HyperOS3-a71-20261231-erofs-7.5gb-liteplus.zip.002 HyperOS3-a71-20261231-erofs-7.5gb-liteplus.zip
+certutil -hashfile HyperOS3-a71-20261231-erofs-7.5gb-liteplus.zip SHA256
 ```
 
-**Windows (CMD) — Lite (7.5 GB EXT4 + HyperKernel v1.2):**
+**Windows (CMD) — Lite (7.5 GB EXT4 + HyperKernel v1.3):**
 ```cmd
-copy /b HyperOS3-a71-20261230-ext4-7.5gb.zip.001+HyperOS3-a71-20261230-ext4-7.5gb.zip.002 HyperOS3-a71-20261230-ext4-7.5gb.zip
-certutil -hashfile HyperOS3-a71-20261230-ext4-7.5gb.zip SHA256
+copy /b HyperOS3-a71-20261231-ext4-7.5gb.zip.001+HyperOS3-a71-20261231-ext4-7.5gb.zip.002 HyperOS3-a71-20261231-ext4-7.5gb.zip
+certutil -hashfile HyperOS3-a71-20261231-ext4-7.5gb.zip SHA256
 ```
 
-**Windows (CMD) — Standard (10.3 GB EXT4 + HyperKernel v1.2):**
+**Windows (CMD) — Standard (10.3 GB EXT4 + HyperKernel v1.3):**
 ```cmd
-copy /b HyperOS3-a71-20261230-ext4-10.3gb.zip.001+HyperOS3-a71-20261230-ext4-10.3gb.zip.002+HyperOS3-a71-20261230-ext4-10.3gb.zip.003 HyperOS3-a71-20261230-ext4-10.3gb.zip
-certutil -hashfile HyperOS3-a71-20261230-ext4-10.3gb.zip SHA256
+copy /b HyperOS3-a71-20261231-ext4-10.3gb.zip.001+HyperOS3-a71-20261231-ext4-10.3gb.zip.002+HyperOS3-a71-20261231-ext4-10.3gb.zip.003 HyperOS3-a71-20261231-ext4-10.3gb.zip
+certutil -hashfile HyperOS3-a71-20261231-ext4-10.3gb.zip SHA256
 ```
 
 **Linux / macOS:**
 ```bash
-# Lite+ (EROFS + HyperKernel v1.2)
-cat HyperOS3-a71-20261230-erofs-7.5gb-liteplus.zip.* > HyperOS3-a71-20261230-erofs-7.5gb-liteplus.zip
-# Lite (7.5 GB EXT4 + HyperKernel v1.2)
-cat HyperOS3-a71-20261230-ext4-7.5gb.zip.* > HyperOS3-a71-20261230-ext4-7.5gb.zip
-# Standard (10.3 GB EXT4 + HyperKernel v1.2)
-cat HyperOS3-a71-20261230-ext4-10.3gb.zip.* > HyperOS3-a71-20261230-ext4-10.3gb.zip
+# Lite+ (EROFS + HyperKernel v1.3)
+cat HyperOS3-a71-20261231-erofs-7.5gb-liteplus.zip.* > HyperOS3-a71-20261231-erofs-7.5gb-liteplus.zip
+# Lite (7.5 GB EXT4 + HyperKernel v1.3)
+cat HyperOS3-a71-20261231-ext4-7.5gb.zip.* > HyperOS3-a71-20261231-ext4-7.5gb.zip
+# Standard (10.3 GB EXT4 + HyperKernel v1.3)
+cat HyperOS3-a71-20261231-ext4-10.3gb.zip.* > HyperOS3-a71-20261231-ext4-10.3gb.zip
 sha256sum -c SHA256SUMS.txt
 ```
 
 ### 4. Flash in Recovery
 1. Boot into **TWRP / OrangeFox**.
-2. Flash the reassembled **`HyperOS3-a71-20261230-*.zip`** for your chosen edition.
+2. Flash the reassembled **`HyperOS3-a71-20261231-*.zip`** for your chosen edition.
    - The installer verifies your device model, `super` partition size, and every chunk's SHA-256 **before** touching any block device.
 3. On **first install**, perform **`Wipe → Format Data`** (type `yes`) **before rebooting**.
 4. Reboot to system. First boot takes ~60–120 seconds for ART compilation.
@@ -212,20 +216,20 @@ flowchart LR
 - **TWRP** veya **OrangeFox Recovery**
 
 ### İndirme ve Birleştirme
-1. Sürümünüzü seçip aynı klasöre tüm parçaları ve `SHA256SUMS.txt` dosyasını indirin (üç sürüm de **HyperKernel v1.2** ve tüm güncel yamaları içerir):
-   - **Lite+ (EROFS + HyperKernel v1.2):** [`.001`, `.002` + `SHA256SUMS.txt`](https://github.com/stick199/A71_ProjectHyper/releases/tag/a71-hyperos3-garnet-lite-plus)
-   - **Lite (7.5 GB Güvenli Super EXT4 + HyperKernel v1.2):** [`.001`, `.002` + `SHA256SUMS.txt`](https://github.com/stick199/A71_ProjectHyper/releases/tag/a71-hyperos3-garnet-ext4-7.5gb)
-   - **Standard (10.3 GB Tam EXT4 + HyperKernel v1.2):** [`.001`, `.002`, `.003` + `SHA256SUMS.txt`](https://github.com/stick199/A71_ProjectHyper/releases/tag/a71-hyperos3-garnet-ext4)
+1. Sürümünüzü seçip aynı klasöre tüm parçaları ve `SHA256SUMS.txt` dosyasını indirin (üç sürüm de **HyperKernel v1.3** ve arama/el feneri düzeltmelerini içerir):
+   - **Lite+ (EROFS + HyperKernel v1.3):** [`.001`, `.002` + `SHA256SUMS.txt`](https://github.com/stick199/A71_ProjectHyper/releases/tag/a71-hyperos3-garnet-lite-plus)
+   - **Lite (7.5 GB Güvenli Super EXT4 + HyperKernel v1.3):** [`.001`, `.002` + `SHA256SUMS.txt`](https://github.com/stick199/A71_ProjectHyper/releases/tag/a71-hyperos3-garnet-ext4-7.5gb)
+   - **Standard (10.3 GB Tam EXT4 + HyperKernel v1.3):** [`.001`, `.002`, `.003` + `SHA256SUMS.txt`](https://github.com/stick199/A71_ProjectHyper/releases/tag/a71-hyperos3-garnet-ext4)
 2. **Windows CMD**'de tek `.zip` haline getirin:
    ```cmd
-   REM Lite+ (EROFS + HyperKernel v1.2)
-   copy /b HyperOS3-a71-20261230-erofs-7.5gb-liteplus.zip.001+HyperOS3-a71-20261230-erofs-7.5gb-liteplus.zip.002 HyperOS3-a71-20261230-erofs-7.5gb-liteplus.zip
+   REM Lite+ (EROFS + HyperKernel v1.3)
+   copy /b HyperOS3-a71-20261231-erofs-7.5gb-liteplus.zip.001+HyperOS3-a71-20261231-erofs-7.5gb-liteplus.zip.002 HyperOS3-a71-20261231-erofs-7.5gb-liteplus.zip
 
-   REM Lite (7.5 GB EXT4 + HyperKernel v1.2)
-   copy /b HyperOS3-a71-20261230-ext4-7.5gb.zip.001+HyperOS3-a71-20261230-ext4-7.5gb.zip.002 HyperOS3-a71-20261230-ext4-7.5gb.zip
+   REM Lite (7.5 GB EXT4 + HyperKernel v1.3)
+   copy /b HyperOS3-a71-20261231-ext4-7.5gb.zip.001+HyperOS3-a71-20261231-ext4-7.5gb.zip.002 HyperOS3-a71-20261231-ext4-7.5gb.zip
 
-   REM Standard (10.3 GB EXT4 + HyperKernel v1.2)
-   copy /b HyperOS3-a71-20261230-ext4-10.3gb.zip.001+HyperOS3-a71-20261230-ext4-10.3gb.zip.002+HyperOS3-a71-20261230-ext4-10.3gb.zip.003 HyperOS3-a71-20261230-ext4-10.3gb.zip
+   REM Standard (10.3 GB EXT4 + HyperKernel v1.3)
+   copy /b HyperOS3-a71-20261231-ext4-10.3gb.zip.001+HyperOS3-a71-20261231-ext4-10.3gb.zip.002+HyperOS3-a71-20261231-ext4-10.3gb.zip.003 HyperOS3-a71-20261231-ext4-10.3gb.zip
    ```
 3. **TWRP / OrangeFox** ile oluşan `.zip` dosyasını flaşlayın. Installer cihazı, `/dev/block/by-name/super` boyutunu ve tüm chunk SHA-256 özetlerini yazmadan önce kontrol eder.
 4. **İlk kurulumda reboot etmeden önce**: `Wipe → Format Data` (`yes`) yapın.
