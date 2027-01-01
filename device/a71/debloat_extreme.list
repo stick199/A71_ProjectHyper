@@ -1,0 +1,12 @@
+# Extreme Edition extra removals (keep HyperOS Launcher/Control Center/Dynamic Bar/Settings/Wallpapers/Play intact)
+
+# Game/thermal throttling service
+product/app/Joyose
+product/priv-app/Joyose
+system/system/app/Joyose
+system/system/priv-app/Joyose
+system_ext/app/Joyose
+system_ext/priv-app/Joyose
+
+# Unused print service
+product/app/PrintSpooler

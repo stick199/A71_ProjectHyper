@@ -237,7 +237,7 @@ chmod 755 "${PKG_DIR}/META-INF/com/google/android/update-binary"
 
 EDITION_SUFFIX=""
 if [[ "${FS_TYPE}" == "erofs" && -n "${CUSTOM_KERNEL_URL}" ]]; then
-  EDITION_SUFFIX="-liteplus"
+  EDITION_SUFFIX="-extreme"
 fi
 ZIP_NAME="HyperOS3-${DEVICE_CODENAME}-${BUILD_DATE}-${FS_TYPE}-${PROFILE_TAG}${EDITION_SUFFIX}.zip"
 ZIP_PATH="${OUT_DIR}/${ZIP_NAME}"

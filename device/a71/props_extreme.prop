@@ -1,0 +1,25 @@
+# Extreme Edition overrides (HyperOS UI identity kept, GPU blur/texture overhead disabled)
+ro.sf.blurs_supported=0
+persist.sys.background_blur_supported=false
+persist.sys.background_blur_status_default=false
+ro.miui.advanced_texture_supported=false
+persist.sys.advanced_texture_enabled=false
+persist.sys.miui_animator_uses_hardware=true
+
+# Low-latency skiagl rendering + expanded HWUI caches for 8 GB RAM
+debug.hwui.renderer=skiagl
+debug.sf.latch_unsignaled=1
+debug.sf.disable_backpressure=1
+ro.hwui.texture_cache_size=96
+ro.hwui.layer_cache_size=64
+ro.hwui.r_buffer_cache_size=12
+ro.hwui.path_cache_size=32
+ro.hwui.drop_shadow_cache_size=8
+ro.hwui.text_small_cache_width=2048
+ro.hwui.text_small_cache_height=2048
+
+# Faster ART dex2oat compilation
+dalvik.vm.dex2oat-threads=8
+dalvik.vm.boot-dex2oat-threads=8
+pm.dexopt.install=speed-profile
+pm.dexopt.bg-dexopt=speed

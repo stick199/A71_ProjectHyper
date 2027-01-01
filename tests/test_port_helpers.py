@@ -586,6 +586,22 @@ class PatchComposerTests(unittest.TestCase):
         ):
             self.assertIn(token, sh_text)
 
+    def test_extreme_edition_config_present(self) -> None:
+        debloat_ext = (REPO_ROOT / "device" / "a71" / "debloat_extreme.list").read_text(encoding="utf-8")
+        props_ext = (REPO_ROOT / "device" / "a71" / "props_extreme.prop").read_text(encoding="utf-8")
+        patch_sh = (REPO_ROOT / "scripts" / "03_patch_port.sh").read_text(encoding="utf-8")
+        repack_sh = (REPO_ROOT / "scripts" / "04_repack_and_zip.sh").read_text(encoding="utf-8")
+        self.assertIn("product/app/Joyose", debloat_ext)
+        self.assertNotIn("MiWallpaper", debloat_ext)
+        self.assertNotIn("MiuiWallpaper", debloat_ext)
+        self.assertIn("ro.sf.blurs_supported=0", props_ext)
+        self.assertIn("debug.hwui.renderer=skiagl", props_ext)
+        self.assertIn("hyper_extreme.sh", patch_sh)
+        self.assertIn("init.hyper_extreme.rc", patch_sh)
+        self.assertIn("comp_algorithm lz4", patch_sh)
+        self.assertIn("/sys/block/sda/queue/scheduler deadline", patch_sh)
+        self.assertIn('EDITION_SUFFIX="-extreme"', repack_sh)
+
 
 class RepoSanityTests(unittest.TestCase):
     def test_a71_conf_sizes_and_required_keys(self) -> None:

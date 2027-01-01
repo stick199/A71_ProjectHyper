@@ -125,20 +125,20 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.tag.outputs.name }}
-          name: "HyperOS 3 Port — Galaxy A71 (${{ inputs.fs_type }} / ${{ inputs.super_size_profile }})"
+          name: "[Experimental] HyperOS 3 Extreme Edition — Galaxy A71"
           body: |
-            Automated HyperOS 3 (Android 16) port for **Samsung Galaxy A71 4G (`SM-A715F` / `a71`)**.
-            - Filesystem: `${{ inputs.fs_type }}`
+            Experimental high-performance HyperOS 3 (Android 16) build for **Samsung Galaxy A71 4G (`SM-A715F` / `a71`)** — separate from public Lite/Lite+/Standard releases.
+            - Filesystem: `${{ inputs.fs_type }}` (EROFS)
             - Super profile: `${{ inputs.super_size_profile }}`
             - SELinux permissive patch: `${{ inputs.selinux_permissive }}`
-            - MiuiCamera removed: `${{ inputs.remove_miui_camera }}`
-            - Built-in TWRP Volume-Key Kernel Selector (Vol+ cycles, Vol- confirms; 15s timeout picks default)
+            - Includes `HyperKernel v1.5-extreme`, blur/Advanced Texture/Joyose removal, `ZRAM lz4`, `schedutil`/`schedtune`/`kgsl`/`UFS` init tuning, safe soft thermal relaxation, and all 4 latest fixes (call delay, SD card overlays, NFC HAL startup, mixed WPA2 Wi-Fi).
+            - **Warning**: Expect noticeably higher heat and battery drain. Remove `FDE.AI` (or other AIO boosters) before using to avoid conflicts.
 
             Reassemble split parts before flashing in TWRP/OrangeFox:
-            - Windows CMD: `copy /b HyperOS3-a71-*.zip.001+HyperOS3-a71-*.zip.002 HyperOS3-a71.zip`
-            - Linux/macOS: `cat HyperOS3-a71-*.zip.* > HyperOS3-a71.zip`
+            - Windows CMD: `copy /b HyperOS3-a71-*.zip.001+HyperOS3-a71-*.zip.002 HyperOS3-a71-extreme.zip`
+            - Linux/macOS: `cat HyperOS3-a71-*.zip.* > HyperOS3-a71-extreme.zip`
 
-            Verify integrity with `SHA256SUMS.txt`. First install requires **Format Data**.
+            Verify integrity with `SHA256SUMS.txt`. Dirty flash works over existing Project Hyper Lite+ (wipe Cache/Dalvik only); first install requires **Format Data**.
           files: |
             out/release_parts/*
             out/SHA256SUMS.txt

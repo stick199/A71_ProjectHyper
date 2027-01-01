@@ -115,6 +115,10 @@ if [[ "${SUPER_SIZE_PROFILE}" == "safe_7.5gb" && -f "${DEVICE_DIR}/debloat_lite.
   sudo du -sh "${EXTRACTED_DIR}/system" "${EXTRACTED_DIR}/system_ext" "${EXTRACTED_DIR}/product" || true
 fi
 
+if [[ -f "${DEVICE_DIR}/debloat_extreme.list" ]]; then
+  apply_debloat_file "${DEVICE_DIR}/debloat_extreme.list"
+fi
+
 if [[ "${REMOVE_MIUI_CAMERA}" == "true" ]]; then
   log "Removing incompatible donor MiuiCamera..."
   for cam_dir in \
@@ -146,6 +150,16 @@ if [[ -f "${PROD_PROP}" && -f "${DEVICE_DIR}/props_product.prop" ]]; then
   log "Patching ${PROD_PROP}..."
   sudo python3 "${REPO_ROOT}/scripts/prop_patcher.py" merge \
     "${PROD_PROP}" "${DEVICE_DIR}/props_product.prop" "${PROD_PROP}"
+fi
+
+if [[ -f "${DEVICE_DIR}/props_extreme.prop" ]]; then
+  for ext_target in "${SYS_PROP}" "${PROD_PROP}"; do
+    if [[ -f "${ext_target}" ]]; then
+      log "Merging Extreme overrides into ${ext_target}..."
+      sudo python3 "${REPO_ROOT}/scripts/prop_patcher.py" merge \
+        "${ext_target}" "${DEVICE_DIR}/props_extreme.prop" "${ext_target}"
+    fi
+  done
 fi
 
 # 4. Copy optional user overlays if provided under device/a71/overlay/<part>/.
@@ -233,10 +247,10 @@ fi
 # 7. Add ZRAM ZSTD init hook when bundling HyperKernel and disable early fstab zram0
 #    so HyperOS system_perf_init initializes zram0 cleanly once (avoids zsmalloc g_pool UAF).
 if [[ -n "${CUSTOM_KERNEL_URL}" && -d "${EXTRACTED_DIR}/product/etc/init" ]]; then
-  log "Installing product/etc/init/init.hyper_zram.rc (zstd)..."
+  log "Installing product/etc/init/init.hyper_zram.rc (lz4)..."
   sudo tee "${EXTRACTED_DIR}/product/etc/init/init.hyper_zram.rc" >/dev/null <<'EOF'
 on init
-    write /sys/block/zram0/comp_algorithm zstd
+    write /sys/block/zram0/comp_algorithm lz4
 EOF
   sudo chmod 0644 "${EXTRACTED_DIR}/product/etc/init/init.hyper_zram.rc"
 fi
@@ -311,6 +325,119 @@ on property:sys.boot_completed=1
     write /proc/sys/vm/page-cluster 0
 EOF
   sudo chmod 0644 "${EXTRACTED_DIR}/vendor/etc/init/init.hyper_bpffix.rc"
+
+  log "Installing vendor/bin/hyper_extreme.sh and vendor/etc/init/init.hyper_extreme.rc..."
+  sudo tee "${EXTRACTED_DIR}/vendor/bin/hyper_extreme.sh" >/dev/null <<'EOF'
+#!/vendor/bin/sh
+# Extreme Edition runtime tuner (runs once at boot_completed; remove FDE.AI to avoid conflicts).
+
+w() {
+    [ -w "$1" ] && echo "$2" > "$1" 2>/dev/null || true
+}
+
+# CPU schedutil tuning (Little cpu0 + Big cpu6)
+for cpu in cpu0 cpu6; do
+    gov="/sys/devices/system/cpu/${cpu}/cpufreq/schedutil"
+    if [ -d "$gov" ]; then
+        w "${gov}/up_rate_limit_us" 0
+        w "${gov}/down_rate_limit_us" 50000
+        w "${gov}/hispeed_load" 75
+    fi
+done
+
+# Schedtune top-app & foreground boost
+w /dev/stune/top-app/schedtune.boost 25
+w /dev/stune/top-app/schedtune.prefer_idle 1
+w /dev/stune/foreground/schedtune.prefer_idle 1
+
+# Adreno 618 KGSL tuning (keeps hardware safety nap available)
+w /sys/class/kgsl/kgsl-3d0/idle_timer 150
+w /sys/class/kgsl/kgsl-3d0/throttling 0
+w /sys/class/kgsl/kgsl-3d0/force_no_nap 0
+w /sys/class/kgsl/kgsl-3d0/bus_split 0
+
+# UFS I/O queue tuning
+w /sys/block/sda/queue/scheduler deadline
+w /sys/block/sda/queue/read_ahead_kb 256
+w /sys/block/sda/queue/iostats 0
+w /sys/block/sda/queue/add_random 0
+w /sys/block/sda/queue/nr_requests 128
+
+# VM / ZRAM tuning
+w /proc/sys/vm/page-cluster 0
+w /proc/sys/vm/swappiness 60
+w /proc/sys/vm/vfs_cache_pressure 80
+w /proc/sys/vm/stat_interval 15
+
+# One-time 0.5x HyperOS animation scale initialization
+if [ "$(getprop persist.hyper.extreme_anim_init 2>/dev/null)" != "1" ]; then
+    /system/bin/settings put global window_animation_scale 0.5 >/dev/null 2>&1 || true
+    /system/bin/settings put global transition_animation_scale 0.5 >/dev/null 2>&1 || true
+    /system/bin/settings put global animator_duration_scale 0.5 >/dev/null 2>&1 || true
+    setprop persist.hyper.extreme_anim_init 1 2>/dev/null || true
+fi
+
+echo "hyper_extreme: applied Extreme Edition tuning" > /dev/kmsg
+EOF
+  sudo chmod 0755 "${EXTRACTED_DIR}/vendor/bin/hyper_extreme.sh"
+
+  sudo tee "${EXTRACTED_DIR}/vendor/etc/init/init.hyper_extreme.rc" >/dev/null <<'EOF'
+on property:sys.boot_completed=1
+    exec u:r:init:s0 root root -- /vendor/bin/sh /vendor/bin/hyper_extreme.sh
+EOF
+  sudo chmod 0644 "${EXTRACTED_DIR}/vendor/etc/init/init.hyper_extreme.rc"
+fi
+
+# 7b2. Relax soft CPU/GPU thermal throttling thresholds (+5 C) while preserving critical shutdown/hotplug/battery limits.
+if [[ -d "${EXTRACTED_DIR}/vendor/etc" ]]; then
+  for tconf in "${EXTRACTED_DIR}/vendor/etc"/thermal-engine*.conf; do
+    [[ -f "${tconf}" ]] || continue
+    log "Applying safe +5 C soft thermal relaxation to ${tconf}..."
+    sudo python3 - "${tconf}" <<'PY'
+import re
+import sys
+from pathlib import Path
+
+p = Path(sys.argv[1])
+text = p.read_text(encoding="utf-8", errors="replace")
+skip_tokens = ("shutdown", "hotplug", "battery", "skin_crit")
+
+lines = text.splitlines()
+out = []
+cur_section = ""
+changed = 0
+
+for ln in lines:
+    stripped = ln.strip()
+    m_sec = re.match(r"^\[([^\]]+)\]", stripped)
+    if m_sec:
+        cur_section = m_sec.group(1).lower()
+        out.append(ln)
+        continue
+    if any(tok in cur_section for tok in skip_tokens):
+        out.append(ln)
+        continue
+    m_thr = re.match(r"^(\s*(?:thresholds|thresholds_clr)\s+)(.+)$", ln)
+    if m_thr:
+        prefix, vals = m_thr.group(1), m_thr.group(2)
+        new_parts = []
+        for tok in vals.split():
+            if tok.isdigit():
+                v = int(tok)
+                if 40000 <= v <= 75000:
+                    new_parts.append(str(v + 5000))
+                    changed += 1
+                    continue
+            new_parts.append(tok)
+        out.append(prefix + " ".join(new_parts))
+    else:
+        out.append(ln)
+
+if changed > 0:
+    p.write_bytes(("\n".join(out) + "\n").encode("utf-8"))
+print(f"thermal-engine soft thresholds relaxed: {changed} value(s) in {p}")
+PY
+  done
 fi
 
 # 7c. Patch LineageOS composer@2.4-service to skip unknown QTI vendor HWC commands (0x8000000).
