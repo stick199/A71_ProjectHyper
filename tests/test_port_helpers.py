@@ -541,6 +541,11 @@ class PatchComposerTests(unittest.TestCase):
         self.assertNotIn('("continuity_sdk_app", "miui-appcompat.appcontinuity.jar")', sh_text)
         self.assertIn("/sys/class/leds/flashlight/brightness", sh_text)
 
+    def test_stune_and_vm_tuning_present(self) -> None:
+        sh_text = (REPO_ROOT / "scripts" / "03_patch_port.sh").read_text(encoding="utf-8")
+        self.assertIn("/dev/stune/top-app/schedtune.boost", sh_text)
+        self.assertIn("write /proc/sys/vm/page-cluster 0", sh_text)
+
 
 class RepoSanityTests(unittest.TestCase):
     def test_a71_conf_sizes_and_required_keys(self) -> None:

@@ -291,6 +291,14 @@ on early-boot
 on boot
     chown system system /sys/class/leds/flashlight/brightness
     chmod 0664 /sys/class/leds/flashlight/brightness
+    chown system system /dev/stune/top-app/schedtune.boost
+    chmod 0664 /dev/stune/top-app/schedtune.boost
+    write /proc/sys/vm/page-cluster 0
+
+on property:sys.boot_completed=1
+    chown system system /dev/stune/top-app/schedtune.boost
+    chmod 0664 /dev/stune/top-app/schedtune.boost
+    write /proc/sys/vm/page-cluster 0
 EOF
   sudo chmod 0644 "${EXTRACTED_DIR}/vendor/etc/init/init.hyper_bpffix.rc"
 fi
