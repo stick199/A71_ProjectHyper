@@ -12,6 +12,7 @@ sys.path.insert(0, str(SCRIPTS_DIR))
 
 import fs_config_sync
 import fstab_patcher
+import patch_audio_hal
 import patch_composer
 import prop_patcher
 import sdat2img
@@ -558,6 +559,32 @@ class PatchComposerTests(unittest.TestCase):
         self.assertIn("verify_kernel_asset", updater)
         self.assertIn("KEY_VOLUMEUP", updater)
         self.assertIn("KEY_VOLUMEDOWN", updater)
+
+    def test_patch_audio_hal_binary_and_idempotency(self) -> None:
+        self.assertEqual(len(patch_audio_hal.ORIG_SEQ), 16)
+        self.assertEqual(len(patch_audio_hal.PATCHED_SEQ), 16)
+        self.assertNotEqual(patch_audio_hal.ORIG_SEQ, patch_audio_hal.PATCHED_SEQ)
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "android.hardware.audio@6.0-impl.sm6150.so"
+            payload = b"\x7fELF" + b"\x00" * 16 + patch_audio_hal.ORIG_SEQ + b"\xbb" * 16
+            p.write_bytes(payload)
+            self.assertEqual(patch_audio_hal.patch_audio_hal_binary(p, strict=True), "patched")
+            self.assertEqual(
+                p.read_bytes(),
+                b"\x7fELF" + b"\x00" * 16 + patch_audio_hal.PATCHED_SEQ + b"\xbb" * 16,
+            )
+            self.assertEqual(patch_audio_hal.patch_audio_hal_binary(p, strict=True), "already_patched")
+
+    def test_xda_bug_fixes_present(self) -> None:
+        sh_text = (REPO_ROOT / "scripts" / "03_patch_port.sh").read_text(encoding="utf-8")
+        for token in (
+            "patch_audio_hal.py",
+            "*__nosdcard__*",
+            "start nfc_hal_service",
+            "pmf=0",
+            "rsn_overriding=0",
+        ):
+            self.assertIn(token, sh_text)
 
 
 class RepoSanityTests(unittest.TestCase):

@@ -99,6 +99,14 @@ fi
 # 2. Debloat unnecessary HyperOS apps/telemetry.
 apply_debloat_file "${DEVICE_DIR}/debloat.list"
 
+# Remove donor nosdcard RRO overlays so microSD storage works on Galaxy A71.
+for nosd in "${EXTRACTED_DIR}"/product/overlay/*__nosdcard__* "${EXTRACTED_DIR}"/system_ext/overlay/*__nosdcard__*; do
+  if [[ -e "${nosd}" ]]; then
+    log "Removing donor nosdcard overlay: ${nosd}"
+    sudo rm -rf "${nosd}"
+  fi
+done
+
 if [[ "${SUPER_SIZE_PROFILE}" == "safe_7.5gb" && -f "${DEVICE_DIR}/debloat_lite.list" ]]; then
   log "Partition sizes before lite debloat:"
   sudo du -sh "${EXTRACTED_DIR}/system" "${EXTRACTED_DIR}/system_ext" "${EXTRACTED_DIR}/product" || true
@@ -295,6 +303,7 @@ on boot
     chown system system /dev/stune/top-app/schedtune.boost
     chmod 0664 /dev/stune/top-app/schedtune.boost
     write /proc/sys/vm/page-cluster 0
+    start nfc_hal_service
 
 on property:sys.boot_completed=1
     chown system system /dev/stune/top-app/schedtune.boost
@@ -310,6 +319,33 @@ if [[ -f "${COMPOSER_BIN}" ]]; then
   log "Patching ${COMPOSER_BIN} for HyperOS 3 SurfaceFlinger compatibility..."
   sudo python3 "${REPO_ROOT}/scripts/patch_composer.py" "${COMPOSER_BIN}"
 fi
+
+# 7c2. Patch LineageOS audio@6.0-impl.sm6150.so to skip infinite vendor.calls.slot_id0 spin loop in PrimaryDevice::setMode.
+AUDIO_HAL_BIN="${EXTRACTED_DIR}/vendor/lib/hw/android.hardware.audio@6.0-impl.sm6150.so"
+if [[ -f "${AUDIO_HAL_BIN}" ]]; then
+  log "Patching ${AUDIO_HAL_BIN} to prevent PrimaryDevice::setMode call delay timeout..."
+  sudo python3 "${REPO_ROOT}/scripts/patch_audio_hal.py" "${AUDIO_HAL_BIN}"
+fi
+
+# 7c3. Relax wpa_supplicant PMF/RSN overriding for mixed WPA/WPA2-PSK routers (avoids reason=23 handshake failure).
+for wpa_conf in \
+  "${EXTRACTED_DIR}/vendor/etc/wifi/wpa_supplicant.conf" \
+  "${EXTRACTED_DIR}/vendor/etc/wifi/wpa_supplicant_overlay.conf"; do
+  if [[ -f "${wpa_conf}" ]]; then
+    log "Patching ${wpa_conf} (pmf=0, rsn_overriding=0)..."
+    sudo python3 - "${wpa_conf}" <<'PY'
+import re
+import sys
+from pathlib import Path
+
+p = Path(sys.argv[1])
+text = p.read_text(encoding="utf-8")
+text = re.sub(r"^pmf=1$", "pmf=0", text, flags=re.M)
+text = re.sub(r"^rsn_overriding=1$", "rsn_overriding=0", text, flags=re.M)
+p.write_bytes(text.encode("utf-8"))
+PY
+  fi
+done
 
 # 7d. Register missing shared libraries required by TeleService/IMS/Bluetooth apps.
 if [[ -d "${EXTRACTED_DIR}/vendor/etc/permissions" && -d "${EXTRACTED_DIR}/system_ext/framework" ]]; then
