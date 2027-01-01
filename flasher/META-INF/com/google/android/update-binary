@@ -30,6 +30,43 @@ find_block() {
   return 1
 }
 
+read_vol_key() {
+  timeout_s="${1:-15}"
+  log_file="/tmp/.volkey_log"
+  rm -f "$log_file"
+  getevent -lq > "$log_file" 2>/dev/null &
+  ge_pid=$!
+  elapsed=0
+  result=""
+  while [ "$elapsed" -lt "$timeout_s" ]; do
+    sleep 1
+    if grep -qE 'KEY_VOLUMEUP[[:space:]]+DOWN' "$log_file" 2>/dev/null; then
+      result="UP"
+      break
+    fi
+    if grep -qE 'KEY_VOLUMEDOWN[[:space:]]+DOWN' "$log_file" 2>/dev/null; then
+      result="DOWN"
+      break
+    fi
+    elapsed=$((elapsed + 1))
+  done
+  kill "$ge_pid" 2>/dev/null || true
+  wait "$ge_pid" 2>/dev/null || true
+  rm -f "$log_file"
+  echo "$result"
+}
+
+verify_kernel_asset() {
+  rel_path="$1"
+  sums_data="$2"
+  expected_hash="$(echo "$sums_data" | awk -v target="$rel_path" '{f=$2; sub(/^\*/, "", f); if (f==target) {print $1; exit}}')"
+  [ -n "$expected_hash" ] || abort "Missing checksum entry for kernels/${rel_path}"
+  actual_hash="$(unzip -p "$ZIPFILE" "kernels/${rel_path}" | sha256sum | awk '{print $1}')"
+  if [ "$actual_hash" != "$expected_hash" ]; then
+    abort "Checksum mismatch for kernels/${rel_path}"
+  fi
+}
+
 ui_print "========================================"
 ui_print "  HyperOS 3 Port Installer (Galaxy A71) "
 ui_print "========================================"
@@ -109,13 +146,85 @@ ui_print "Flashing super partition (do not interrupt)..."
 ) | dd of="$SUPER_BLK" bs=1048576 || abort "Failed while streaming super.img to ${SUPER_BLK}"
 sync
 
-# 6. Flash boot, dtbo (if present), and vbmeta
-ui_print "Flashing boot.img..."
-unzip -p "$ZIPFILE" "boot.img" | dd of="$BOOT_BLK" bs=1048576 || abort "Failed to flash boot.img"
+# 6. Flash boot, dtbo (if present), and vbmeta (with optional volume-key kernel selector)
+SEL_ID="default"
+SEL_LABEL=""
+K_LIST_CONTENT="$(unzip -p "$ZIPFILE" "kernels/kernels.list" 2>/dev/null || true)"
+if [ -n "$K_LIST_CONTENT" ]; then
+  K_COUNT=0
+  OLD_IFS="$IFS"
+  IFS='
+'
+  for kline in $K_LIST_CONTENT; do
+    [ -z "$kline" ] && continue
+    kid="$(echo "$kline" | cut -d'|' -f1)"
+    klabel="$(echo "$kline" | cut -d'|' -f2)"
+    krel="$(echo "$kline" | cut -d'|' -f3)"
+    [ -n "$kid" ] && [ -n "$klabel" ] || continue
+    K_COUNT=$((K_COUNT + 1))
+    eval "K_ID_${K_COUNT}=\$kid"
+    eval "K_LABEL_${K_COUNT}=\$klabel"
+    eval "K_REL_${K_COUNT}=\$krel"
+  done
+  IFS="$OLD_IFS"
 
-if [ -n "$DTBO_BLK" ] && unzip -p "$ZIPFILE" "dtbo.img" >/dev/null 2>&1; then
-  ui_print "Flashing dtbo.img..."
-  unzip -p "$ZIPFILE" "dtbo.img" | dd of="$DTBO_BLK" bs=1048576 || abort "Failed to flash dtbo.img"
+  if [ "$K_COUNT" -gt 1 ]; then
+    ui_print "----------------------------------------"
+    ui_print "  Kernel Selector (Volume Keys):        "
+    i=1
+    while [ "$i" -le "$K_COUNT" ]; do
+      eval "cur_lbl=\$K_LABEL_${i}"
+      ui_print "  [${i}] ${cur_lbl}"
+      i=$((i + 1))
+    done
+    ui_print "  Vol+ = Next option | Vol- = Confirm   "
+    ui_print "  (15s timeout selects [1])             "
+    ui_print "----------------------------------------"
+
+    SEL_IDX=1
+    if command -v getevent >/dev/null 2>&1; then
+      while true; do
+        eval "cur_lbl=\$K_LABEL_${SEL_IDX}"
+        ui_print "Selected: [${SEL_IDX}] ${cur_lbl}"
+        key="$(read_vol_key 15)"
+        if [ "$key" = "UP" ]; then
+          SEL_IDX=$((SEL_IDX + 1))
+          if [ "$SEL_IDX" -gt "$K_COUNT" ]; then
+            SEL_IDX=1
+          fi
+        else
+          break
+        fi
+      done
+    else
+      ui_print "getevent unavailable; using default [1]."
+    fi
+    eval "SEL_ID=\$K_ID_${SEL_IDX}"
+    eval "SEL_LABEL=\$K_LABEL_${SEL_IDX}"
+    ui_print "Confirmed kernel: [${SEL_IDX}] ${SEL_LABEL}"
+  fi
+fi
+
+if [ "$SEL_ID" = "default" ]; then
+  ui_print "Flashing boot.img..."
+  unzip -p "$ZIPFILE" "boot.img" | dd of="$BOOT_BLK" bs=1048576 || abort "Failed to flash boot.img"
+
+  if [ -n "$DTBO_BLK" ] && unzip -p "$ZIPFILE" "dtbo.img" >/dev/null 2>&1; then
+    ui_print "Flashing dtbo.img..."
+    unzip -p "$ZIPFILE" "dtbo.img" | dd of="$DTBO_BLK" bs=1048576 || abort "Failed to flash dtbo.img"
+  fi
+else
+  K_SUMS="$(unzip -p "$ZIPFILE" "kernels/SHA256SUMS" 2>/dev/null)" || abort "Missing kernels/SHA256SUMS in ZIP"
+  ui_print "Verifying ${SEL_ID} kernel checksums..."
+  verify_kernel_asset "${SEL_ID}/boot.img.gz" "$K_SUMS"
+  ui_print "Flashing ${SEL_ID} boot.img..."
+  unzip -p "$ZIPFILE" "kernels/${SEL_ID}/boot.img.gz" | gzip -dc | dd of="$BOOT_BLK" bs=1048576 || abort "Failed to flash ${SEL_ID} boot.img"
+
+  if [ -n "$DTBO_BLK" ] && unzip -p "$ZIPFILE" "kernels/${SEL_ID}/dtbo.img.gz" >/dev/null 2>&1; then
+    verify_kernel_asset "${SEL_ID}/dtbo.img.gz" "$K_SUMS"
+    ui_print "Flashing ${SEL_ID} dtbo.img..."
+    unzip -p "$ZIPFILE" "kernels/${SEL_ID}/dtbo.img.gz" | gzip -dc | dd of="$DTBO_BLK" bs=1048576 || abort "Failed to flash ${SEL_ID} dtbo.img"
+  fi
 fi
 
 ui_print "Flashing AVB-disabled vbmeta.img..."

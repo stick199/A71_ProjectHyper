@@ -217,6 +217,21 @@ cp -f "${BASE_DIR}/vbmeta.img" "${PKG_DIR}/vbmeta.img"
 if [[ -f "${BASE_DIR}/dtbo.img" ]]; then
   cp -f "${BASE_DIR}/dtbo.img" "${PKG_DIR}/dtbo.img"
 fi
+if [[ -s "${REPO_ROOT}/work/extra_kernels/kernels.list" ]]; then
+  log "Bundling extra kernel variants for volume-key selector..."
+  mkdir -p "${PKG_DIR}/kernels"
+  for vdir in "${REPO_ROOT}/work/extra_kernels"/*/; do
+    [[ -d "${vdir}" ]] && cp -a "${vdir}" "${PKG_DIR}/kernels/"
+  done
+  {
+    printf 'default|HyperKernel v1.3 Stable (Balanced / Battery)|%s\n' "${KERNEL_RELEASE}"
+    cat "${REPO_ROOT}/work/extra_kernels/kernels.list"
+  } > "${PKG_DIR}/kernels/kernels.list"
+  (
+    cd "${PKG_DIR}/kernels"
+    sha256sum */*.gz > SHA256SUMS
+  )
+fi
 cp -a "${REPO_ROOT}/flasher/META-INF" "${PKG_DIR}/META-INF"
 chmod 755 "${PKG_DIR}/META-INF/com/google/android/update-binary"
 

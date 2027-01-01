@@ -546,6 +546,19 @@ class PatchComposerTests(unittest.TestCase):
         self.assertIn("/dev/stune/top-app/schedtune.boost", sh_text)
         self.assertIn("write /proc/sys/vm/page-cluster 0", sh_text)
 
+    def test_volume_key_kernel_selector_present(self) -> None:
+        patch_sh = (REPO_ROOT / "scripts" / "03_patch_port.sh").read_text(encoding="utf-8")
+        repack_sh = (REPO_ROOT / "scripts" / "04_repack_and_zip.sh").read_text(encoding="utf-8")
+        updater = (REPO_ROOT / "flasher" / "META-INF" / "com" / "google" / "android" / "update-binary").read_text(encoding="utf-8")
+        self.assertIn("EXTRA_KERNELS", patch_sh)
+        self.assertIn("repack_boot_variant", patch_sh)
+        self.assertIn("kernels/kernels.list", repack_sh)
+        self.assertIn("sha256sum */*.gz > SHA256SUMS", repack_sh)
+        self.assertIn("read_vol_key", updater)
+        self.assertIn("verify_kernel_asset", updater)
+        self.assertIn("KEY_VOLUMEUP", updater)
+        self.assertIn("KEY_VOLUMEDOWN", updater)
+
 
 class RepoSanityTests(unittest.TestCase):
     def test_a71_conf_sizes_and_required_keys(self) -> None:

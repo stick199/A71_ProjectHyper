@@ -52,7 +52,7 @@
 - **Lite+ `EROFS` (`lz4hc,9`)**: Packs `system`, `system_ext`, and `product` as `EROFS` (31% smaller footprint with faster reads) and patches `fstab.qcom` in both `vendor.img` and boot ramdisk.
 - **Kernel 4.14-safe `ext4` repacking (`Lite` &amp; `Standard`)**: Uses matched AOSP `mke2fs` (avoiding incompatible features such as `orphan_file` / `metadata_csum_seed`), `e2fsdroid -e`, normalized `canned_fs_config` root &amp; `lost+found` entries, and `resize2fs -f -M` shrinking.
 - **Multi-language &amp; debloated**: Built from Xiaomi.eu with telemetry/ad bloat and Play Auto Installs (`autoinstalls`, `GooglePartnerSetup`, `GoogleOneTimeInitializer`, `AutoRegistration`) removed, 60 Hz AMOLED refresh-rate lock, `420` DPI, and incompatible `MiuiCamera` stripped in favor of GCam.
-- **Safe streaming recovery installer**: Pure POSIX `sh` `update-binary` checks device identity (`a71` / `SM-A715*`), validates `/dev/block/by-name/super` capacity via `blockdev --getsize64`, verifies SHA-256 checksums of every chunk **before writing**, and streams compressed chunks straight into `super` with zero temp storage overhead.
+- **Safe streaming recovery installer with Volume-Key Kernel Selector**: Pure POSIX `sh` `update-binary` checks device identity (`a71` / `SM-A715*`), validates `/dev/block/by-name/super` capacity via `blockdev --getsize64`, verifies SHA-256 checksums before writing, streams compressed chunks straight into `super`, and lets you pick between bundled HyperKernel profiles using the volume buttons (`Vol+` cycles, `Vol-` confirms, 15s timeout picks `v1.3 Stable`).
 - **Reproducible GitHub Actions pipeline**: Supports `payload.bin`, `sdat/brotli`, `super.img.zst`, split sparse `super.img.N`, single `super.img`, and standalone `images/*.img(.zst)` archives.
 
 ---
@@ -81,6 +81,12 @@ All three editions (`20270101`) share the same patched pipeline and bundle **[`H
 | `odm` | LineageOS 23.2 (`a71`) | `1.62 MiB` | `1.62 MiB` | `1.62 MiB` |
 | **Total Used** | | **`3,857.30 MiB`** | **`5,614.14 MiB`** | **`8,974.71 MiB`** |
 | **Free Headroom** | | **`3,338.70 MiB`** | **`1,581.86 MiB`** | **`925.29 MiB`** |
+
+### HyperKernel Options (Built-In Volume-Key Selector)
+All three editions include a volume-key kernel menu during flashing (`Vol+` next, `Vol-` confirm, 15s timeout selects `[1]`):
+1. **`HyperKernel v1.3 Stable`** (`hyper-16`, `f4324da`) — default balanced/battery profile.
+2. **`HyperKernel v1.4 Profile A`** (`test-profile-a`, `e018f44`) — `CONFIG_HZ=300`, light `devfreq_boost` / `cpu_input_boost`, `adreno_idler` enabled.
+3. **`HyperKernel v1.4 Profile B`** (`test-profile-b`, `9d936c1`) — `CONFIG_HZ=300`, higher `devfreq_boost` / `cpu_input_boost`, `adreno_idler` off, `CONFIG_IRQ_SBALANCE` enabled.
 
 ### HyperKernel `v1.3` Controls (TrustZone-Safe — No OC)
 - **Torch fix (`v1.3`)**: Exposes `/sys/class/leds/flashlight/brightness` (`led_classdev`) backed by calibrated `s2mu106_fled` torch levels for HyperOS quick-toggle flashlight.
@@ -166,7 +172,8 @@ sha256sum -c SHA256SUMS.txt
 1. Boot into **TWRP / OrangeFox**.
 2. Flash the reassembled **`HyperOS3-a71-20270101-*.zip`** for your chosen edition.
    - The installer verifies your device model, `super` partition size, and every chunk's SHA-256 **before** touching any block device.
-3. On **first install**, perform **`Wipe → Format Data`** (type `yes`) **before rebooting**.
+   - When the kernel selector prints in TWRP, press **Vol+** to cycle (`v1.3 Stable`, `v1.4 Profile A`, `v1.4 Profile B`) and **Vol-** to confirm. Leaving it alone for 15 seconds flashes `v1.3 Stable`.
+3. On **first install**, perform **`Wipe → Format Data`** (type `yes`) **before rebooting**. When upgrading from an older Project Hyper build, dirty flash and wipe Cache/Dalvik only.
 4. Reboot to system. First boot takes ~60–120 seconds for ART compilation.
 
 ---

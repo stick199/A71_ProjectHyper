@@ -15,6 +15,7 @@ SELINUX_PERMISSIVE="${SELINUX_PERMISSIVE:-true}"
 SUPER_SIZE_PROFILE="${SUPER_SIZE_PROFILE:-safe_7.5gb}"
 FS_TYPE="${FS_TYPE:-${DEFAULT_FS_TYPE}}"
 CUSTOM_KERNEL_URL="${CUSTOM_KERNEL_URL:-}"
+EXTRA_KERNELS="${EXTRA_KERNELS:-}"
 
 apply_debloat_file() {
   local list_file="$1"
@@ -352,35 +353,41 @@ avbtool make_vbmeta_image \
   --output "${BASE_DIR}/vbmeta.img"
 
 # 9. Unified boot.img / dtbo.img patch (custom kernel, cmdline, EROFS ramdisk fstab).
-if [[ -n "${CUSTOM_KERNEL_URL}" || "${SELINUX_PERMISSIVE}" == "true" || "${FS_TYPE}" == "erofs" ]]; then
-  log "Patching boot.img (custom_kernel=$([[ -n "${CUSTOM_KERNEL_URL}" ]] && echo yes || echo no), selinux_permissive=${SELINUX_PERMISSIVE}, fs_type=${FS_TYPE})..."
-  BOOT_WORK="${REPO_ROOT}/work/boot_patch"
-  rm -rf "${BOOT_WORK}"
-  mkdir -p "${BOOT_WORK}"
+repack_boot_variant() {
+  local src_boot="$1"
+  local kernel_url="$2"
+  local out_boot="$3"
+  local out_dtbo="$4"
+  local out_rel_file="$5"
+  local boot_work k_dir req new_boot_size
 
-  if [[ -n "${CUSTOM_KERNEL_URL}" ]]; then
-    K_DIR="${BOOT_WORK}/kernel_bundle"
-    mkdir -p "${K_DIR}"
-    log "Downloading custom kernel bundle: ${CUSTOM_KERNEL_URL}"
-    curl -fsSL -L "${CUSTOM_KERNEL_URL}" -o "${K_DIR}/bundle.tar.gz"
-    tar -xzf "${K_DIR}/bundle.tar.gz" -C "${K_DIR}"
+  boot_work="$(mktemp -d "${REPO_ROOT}/work/boot_patch.XXXXXX")"
+
+  if [[ -n "${kernel_url}" ]]; then
+    k_dir="${boot_work}/kernel_bundle"
+    mkdir -p "${k_dir}"
+    log "Downloading custom kernel bundle: ${kernel_url}"
+    curl -fsSL -L "${kernel_url}" -o "${k_dir}/bundle.tar.gz"
+    tar -xzf "${k_dir}/bundle.tar.gz" -C "${k_dir}"
     for req in Image dtb dtbo.img; do
-      if [[ ! -s "${K_DIR}/${req}" ]]; then
+      if [[ ! -s "${k_dir}/${req}" ]]; then
         echo "ERROR: Custom kernel bundle missing ${req}" >&2
+        rm -rf "${boot_work}"
         exit 1
       fi
     done
-    if [[ -s "${K_DIR}/kernel.release" ]]; then
-      cp -f "${K_DIR}/kernel.release" "${REPO_ROOT}/work/meta/kernel.release"
-      log "Custom kernel release: $(cat "${K_DIR}/kernel.release")"
+    if [[ -s "${k_dir}/kernel.release" ]]; then
+      mkdir -p "$(dirname "${out_rel_file}")"
+      cp -f "${k_dir}/kernel.release" "${out_rel_file}"
+      log "Custom kernel release: $(cat "${k_dir}/kernel.release")"
     fi
-    cp -f "${K_DIR}/dtbo.img" "${BASE_DIR}/dtbo.img"
-    log "Replaced dtbo.img ($(stat -c%s "${BASE_DIR}/dtbo.img") bytes)."
+    cp -f "${k_dir}/dtbo.img" "${out_dtbo}"
+    log "Replaced $(basename "${out_dtbo}") ($(stat -c%s "${out_dtbo}") bytes)."
   fi
 
-  cp -f "${BASE_DIR}/boot.img" "${BOOT_WORK}/boot.img"
+  cp -f "${src_boot}" "${boot_work}/boot.img"
   (
-    cd "${BOOT_WORK}"
+    cd "${boot_work}"
     magiskboot unpack -h boot.img
     ls -lh
     if [[ ! -f header ]]; then
@@ -388,16 +395,16 @@ if [[ -n "${CUSTOM_KERNEL_URL}" || "${SELINUX_PERMISSIVE}" == "true" || "${FS_TY
       exit 1
     fi
 
-    if [[ -n "${CUSTOM_KERNEL_URL}" ]]; then
+    if [[ -n "${kernel_url}" ]]; then
       log "Injecting custom Image and dtb into boot.img..."
-      cp -f "${BOOT_WORK}/kernel_bundle/Image" kernel
+      cp -f "${boot_work}/kernel_bundle/Image" kernel
       if [[ -f kernel_dtb ]]; then
-        cp -f "${BOOT_WORK}/kernel_bundle/dtb" kernel_dtb
+        cp -f "${boot_work}/kernel_bundle/dtb" kernel_dtb
       elif [[ -f dtb ]]; then
-        cp -f "${BOOT_WORK}/kernel_bundle/dtb" dtb
+        cp -f "${boot_work}/kernel_bundle/dtb" dtb
       else
         echo "WARNING: boot.img did not contain kernel_dtb or dtb; placing kernel_dtb"
-        cp -f "${BOOT_WORK}/kernel_bundle/dtb" kernel_dtb
+        cp -f "${boot_work}/kernel_bundle/dtb" kernel_dtb
       fi
     fi
 
@@ -447,7 +454,7 @@ PY
       magiskboot cpio ramdisk.cpio "ls" 2>/dev/null | head -n 60 || true
       RD_FSTAB_FOUND=0
       for cand in fstab.qcom first_stage_ramdisk/fstab.qcom system/etc/fstab.qcom vendor/etc/fstab.qcom; do
-        tmp_fstab="${BOOT_WORK}/rd_$(basename "${cand}")"
+        tmp_fstab="${boot_work}/rd_$(basename "${cand}")"
         rm -f "${tmp_fstab}"
         if magiskboot cpio ramdisk.cpio "extract ${cand} ${tmp_fstab}" 2>/dev/null && [[ -s "${tmp_fstab}" ]]; then
           modified=0
@@ -473,14 +480,76 @@ PY
     magiskboot repack boot.img new_boot.img
   )
 
-  NEW_BOOT_SIZE="$(stat -c%s "${BOOT_WORK}/new_boot.img")"
-  log "Repacked boot.img size: ${NEW_BOOT_SIZE} bytes (limit: 67108864 bytes)"
-  if [[ "${NEW_BOOT_SIZE}" -gt 67108864 ]]; then
-    echo "ERROR: Repacked boot.img (${NEW_BOOT_SIZE} bytes) exceeds 64 MiB A71 boot partition limit" >&2
+  new_boot_size="$(stat -c%s "${boot_work}/new_boot.img")"
+  log "Repacked boot.img size: ${new_boot_size} bytes (limit: 67108864 bytes)"
+  if [[ "${new_boot_size}" -gt 67108864 ]]; then
+    echo "ERROR: Repacked boot.img (${new_boot_size} bytes) exceeds 64 MiB A71 boot partition limit" >&2
+    rm -rf "${boot_work}"
     exit 1
   fi
-  mv -f "${BOOT_WORK}/new_boot.img" "${BASE_DIR}/boot.img"
-  rm -rf "${BOOT_WORK}"
+  mkdir -p "$(dirname "${out_boot}")"
+  mv -f "${boot_work}/new_boot.img" "${out_boot}"
+  rm -rf "${boot_work}"
+}
+
+if [[ -n "${CUSTOM_KERNEL_URL}" || -n "${EXTRA_KERNELS}" || "${SELINUX_PERMISSIVE}" == "true" || "${FS_TYPE}" == "erofs" ]]; then
+  log "Patching boot.img (custom_kernel=$([[ -n "${CUSTOM_KERNEL_URL}" ]] && echo yes || echo no), extra_kernels=$([[ -n "${EXTRA_KERNELS}" ]] && echo yes || echo no), selinux_permissive=${SELINUX_PERMISSIVE}, fs_type=${FS_TYPE})..."
+  ORIG_BOOT="${REPO_ROOT}/work/orig_boot.img"
+  cp -f "${BASE_DIR}/boot.img" "${ORIG_BOOT}"
+
+  if [[ -n "${CUSTOM_KERNEL_URL}" || "${SELINUX_PERMISSIVE}" == "true" || "${FS_TYPE}" == "erofs" ]]; then
+    repack_boot_variant \
+      "${ORIG_BOOT}" \
+      "${CUSTOM_KERNEL_URL}" \
+      "${BASE_DIR}/boot.img" \
+      "${BASE_DIR}/dtbo.img" \
+      "${REPO_ROOT}/work/meta/kernel.release"
+  fi
+
+  if [[ -n "${EXTRA_KERNELS}" ]]; then
+    EXTRA_K_DIR="${REPO_ROOT}/work/extra_kernels"
+    rm -rf "${EXTRA_K_DIR}"
+    mkdir -p "${EXTRA_K_DIR}"
+    : > "${EXTRA_K_DIR}/kernels.list"
+    while IFS= read -r raw_kline || [[ -n "${raw_kline}" ]]; do
+      kline="${raw_kline//$'\r'/}"
+      kline="$(echo "${kline}" | xargs || true)"
+      [[ -z "${kline}" || "${kline}" == \#* ]] && continue
+      IFS='|' read -r k_id k_label k_url <<< "${kline}"
+      k_id="$(echo "${k_id:-}" | xargs || true)"
+      k_label="$(echo "${k_label:-}" | xargs || true)"
+      k_url="$(echo "${k_url:-}" | xargs || true)"
+      if [[ ! "${k_id}" =~ ^[a-z0-9_-]+$ || "${k_id}" == "default" ]]; then
+        echo "ERROR: Invalid extra kernel id '${k_id}'" >&2
+        rm -f "${ORIG_BOOT}"
+        exit 1
+      fi
+      if [[ -z "${k_label}" || -z "${k_url}" ]]; then
+        echo "ERROR: Malformed EXTRA_KERNELS line '${kline}' (expected id|label|url)" >&2
+        rm -f "${ORIG_BOOT}"
+        exit 1
+      fi
+      var_dir="${EXTRA_K_DIR}/${k_id}"
+      mkdir -p "${var_dir}"
+      log "Building extra kernel variant '${k_id}' (${k_label})..."
+      repack_boot_variant \
+        "${ORIG_BOOT}" \
+        "${k_url}" \
+        "${var_dir}/boot.img" \
+        "${var_dir}/dtbo.img" \
+        "${var_dir}/kernel.release"
+      gzip -6 -f "${var_dir}/boot.img"
+      gzip -6 -f "${var_dir}/dtbo.img"
+      k_rel=""
+      if [[ -s "${var_dir}/kernel.release" ]]; then
+        k_rel="$(cat "${var_dir}/kernel.release")"
+      fi
+      rm -f "${var_dir}/kernel.release"
+      printf '%s|%s|%s\n' "${k_id}" "${k_label}" "${k_rel}" >> "${EXTRA_K_DIR}/kernels.list"
+    done <<< "${EXTRA_KERNELS}"
+  fi
+
+  rm -f "${ORIG_BOOT}"
 fi
 
 log "Patch stage complete."

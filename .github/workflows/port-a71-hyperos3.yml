@@ -16,6 +16,11 @@ on:
         required: false
         type: string
         default: ""
+      extra_kernels:
+        description: "Optional extra kernel variants (one per line: id|label|boot_bundle_url) for TWRP volume-key selector"
+        required: false
+        type: string
+        default: ""
       fs_type:
         description: "Repacked partition filesystem (ext4 recommended for A71 4.14 kernel)"
         required: true
@@ -65,6 +70,7 @@ jobs:
       BASE_ROM_URL: ${{ inputs.base_rom_url }}
       DONOR_ROM_URL: ${{ inputs.donor_rom_url }}
       CUSTOM_KERNEL_URL: ${{ inputs.custom_kernel_url }}
+      EXTRA_KERNELS: ${{ inputs.extra_kernels }}
       FS_TYPE: ${{ inputs.fs_type }}
       SUPER_SIZE_PROFILE: ${{ inputs.super_size_profile }}
       SELINUX_PERMISSIVE: ${{ inputs.selinux_permissive }}
@@ -126,6 +132,7 @@ jobs:
             - Super profile: `${{ inputs.super_size_profile }}`
             - SELinux permissive patch: `${{ inputs.selinux_permissive }}`
             - MiuiCamera removed: `${{ inputs.remove_miui_camera }}`
+            - Built-in TWRP Volume-Key Kernel Selector (Vol+ cycles, Vol- confirms; 15s timeout picks default)
 
             Reassemble split parts before flashing in TWRP/OrangeFox:
             - Windows CMD: `copy /b HyperOS3-a71-*.zip.001+HyperOS3-a71-*.zip.002 HyperOS3-a71.zip`
